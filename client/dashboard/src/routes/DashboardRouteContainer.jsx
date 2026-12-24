@@ -588,6 +588,10 @@ export default function DashboardRouteContainer({
             ) : (
               <WebPerformancePanel
                 query={generalMetricsQuery}
+                unavailable={
+                  Array.isArray(generalMetricsQuery?.landing_page_path) &&
+                  generalMetricsQuery.landing_page_path.length > 0
+                }
                 selectedMetrics={selectedMetrics}
                 activeMetric={activeMetric}
                 onSelectMetric={onSelectMetric}

@@ -94,7 +94,9 @@ function resolveProductTypeAggregateSource(filters = {}, granularity = "daily") 
   const landingTypes = normalizeLandingPageTypes(filters);
   if (landingTypes.length) {
     return {
-      table: "landing_page_daily",
+      kind: "landing_path",
+      table: null,
+      paths: landingTypes,
       filters: { landing_page_path: landingTypes },
     };
   }
@@ -107,11 +109,8 @@ function resolveProductTypeAggregateSource(filters = {}, granularity = "daily") 
 }
 
 function appendProductTypeWhere(sql, replacements, filters = {}) {
-  const landingTypes = normalizeLandingPageTypes(filters);
-  if (landingTypes.length) {
-    replacements.push(...landingTypes);
-    return `${sql} AND landing_page_path IN (${landingTypes.map(() => "?").join(", ")})`;
-  }
+  // Landing paths are applied inside the derived table (buildLandingPathFrom).
+  if (normalizeLandingPageTypes(filters).length) return sql;
   const productTypes = normalizeProductTypes(filters);
   if (!productTypes.length) return sql;
   replacements.push(...productTypes);
@@ -849,6 +848,159 @@ async function queryDiscountAggregateRows(
   });
 }
 
+
+// ── Landing-path filter (Division > Landing Page) ────────────────────────────
+// Same data the Product Conversion panel reads (daily only):
+//   sessions / ATC     mv_product_sessions_by_path_daily (today: hourly_product_sessions)
+//   orders             collection / page / homepage mvs (visit started on that page)
+//   orders + sales     shopify_orders for the products mapped to a selected product page
+// Returns a derived table (date, total_orders, net_revenue, sessions, sessions_with_cart_additions) scoped to the
+// selected paths and the date range. net_revenue is NULL unless a selected path is a product page.
+const LANDING_OPTIONAL_TABLES = [
+  "mv_collection_sessions_by_path_daily",
+  "mv_page_sessions_by_path_daily",
+  "mv_homepage_sessions_daily",
+  "product_landing_mapping",
+];
+
+function normalizeLandingPath(value) {
+  const trimmed = String(value || "").trim().toLowerCase();
+  if (!trimmed) return "";
+  return trimmed === "/" ? "/" : trimmed.replace(/\/+$/, "") || "/";
+}
+
+function pathKeySql(column) {
+  return `IF(${column} = '/', '/', TRIM(TRAILING '/' FROM LOWER(${column})))`;
+}
+
+function todayYmd() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function previousYmd(ymd) {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+async function buildLandingPathFrom(conn, rawPaths, start, end) {
+  const paths = [...new Set((rawPaths || []).map(normalizeLandingPath).filter(Boolean))];
+  const inList = paths.map(() => "?").join(", ");
+  const parts = [];
+  const params = [];
+  let hasSales = false;
+
+  const found = await conn.query(
+    `SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = DATABASE() AND table_name IN (${LANDING_OPTIONAL_TABLES.map(() => "?").join(", ")})`,
+    { type: QueryTypes.SELECT, replacements: LANDING_OPTIONAL_TABLES },
+  );
+  const available = new Set((found || []).map((row) => String(row.name || row.NAME || row.TABLE_NAME)));
+
+  const select = (from, orders, sales, sessions, atc) =>
+    `SELECT ${from.dateExpr} AS date, ${orders} AS total_orders, ${sales} AS net_revenue, ${sessions} AS sessions, ${atc} AS sessions_with_cart_additions`;
+
+  // Sessions + ATC: daily mv for completed days, hourly table for today.
+  const today = todayYmd();
+  const yesterday = previousYmd(today);
+  const dailyEnd = end < today ? end : yesterday;
+  if (paths.length && start <= dailyEnd) {
+    parts.push(
+      `${select({ dateExpr: "date" }, "0", "NULL", "SUM(sessions)", "SUM(sessions_with_cart_additions)")}
+       FROM mv_product_sessions_by_path_daily
+       WHERE date >= ? AND date <= ? AND ${pathKeySql("landing_page_path")} IN (${inList})
+       GROUP BY date`,
+    );
+    params.push(start, dailyEnd, ...paths);
+  }
+  if (paths.length && start <= today && end >= today) {
+    parts.push(
+      `${select({ dateExpr: "date" }, "0", "NULL", "SUM(sessions)", "SUM(sessions_with_cart_additions)")}
+       FROM hourly_product_sessions
+       WHERE date = ? AND ${pathKeySql("landing_page_path")} IN (${inList})
+       GROUP BY date`,
+    );
+    params.push(today, ...paths);
+  }
+
+  // Orders for pages that are not a product (visit started on the page).
+  const orderMvs = [
+    { table: "mv_collection_sessions_by_path_daily", column: "collection_path" },
+    { table: "mv_page_sessions_by_path_daily", column: "page_path" },
+  ];
+  for (const mv of orderMvs) {
+    if (!available.has(mv.table) || !paths.length) continue;
+    parts.push(
+      `${select({ dateExpr: "date" }, "SUM(orders)", "NULL", "0", "0")}
+       FROM ${mv.table}
+       WHERE date >= ? AND date <= ? AND ${pathKeySql(mv.column)} IN (${inList})
+       GROUP BY date`,
+    );
+    params.push(start, end, ...paths);
+  }
+  if (available.has("mv_homepage_sessions_daily") && paths.includes("/")) {
+    parts.push(
+      `${select({ dateExpr: "date" }, "SUM(orders)", "NULL", "0", "0")}
+       FROM mv_homepage_sessions_daily
+       WHERE date >= ? AND date <= ?
+       GROUP BY date`,
+    );
+    params.push(start, end);
+  }
+
+  // Product pages: the product's own orders and sales.
+  if (available.has("product_landing_mapping") && paths.length) {
+    const mapped = await conn.query(
+      `SELECT COUNT(*) AS n FROM product_landing_mapping WHERE ${pathKeySql("landing_page_path")} IN (${inList})`,
+      { type: QueryTypes.SELECT, replacements: paths },
+    );
+    if (Number(mapped?.[0]?.n || 0) > 0) {
+      hasSales = true;
+      parts.push(
+        `${select(
+          { dateExpr: "CAST(created_date AS DATE)" },
+          "COUNT(DISTINCT order_name)",
+          "SUM((line_item_price * line_item_quantity) - COALESCE(discount_amount_per_line_item, 0))",
+          "0",
+          "0",
+        )}
+         FROM shopify_orders
+         WHERE created_date >= ? AND created_date <= ? AND product_id IS NOT NULL
+           AND product_id IN (
+             SELECT product_id FROM product_landing_mapping WHERE ${pathKeySql("landing_page_path")} IN (${inList})
+           )
+         GROUP BY created_date`,
+      );
+      params.push(start, end, ...paths);
+    }
+  }
+
+  if (!parts.length) {
+    return {
+      sql: `(SELECT CAST(NULL AS DATE) AS date, 0 AS total_orders, NULL AS net_revenue, 0 AS sessions, 0 AS sessions_with_cart_additions FROM DUAL WHERE 1 = 0) lp`,
+      params: [],
+      hasSales: false,
+    };
+  }
+  return {
+    sql: `(SELECT date, SUM(total_orders) AS total_orders, SUM(net_revenue) AS net_revenue, SUM(sessions) AS sessions,
+                  SUM(sessions_with_cart_additions) AS sessions_with_cart_additions
+           FROM (${parts.join("\n UNION ALL \n")}) u GROUP BY date) lp`,
+    params,
+    hasSales,
+  };
+}
+
+// FROM-clause for a source: a real table, or the derived landing-path table.
+async function resolveAggregateFrom(conn, source, start, end) {
+  if (source.kind === "landing_path") return buildLandingPathFrom(conn, source.paths, start, end);
+  return { sql: source.table, params: [], hasSales: true };
+}
+
+function salesSumSql(from) {
+  return from.hasSales ? "COALESCE(SUM(net_revenue), 0)" : "NULL";
+}
+
 async function queryProductTypeAggregateRows(
   conn,
   start,
@@ -860,15 +1012,16 @@ async function queryProductTypeAggregateRows(
   const source = resolveProductTypeAggregateSource(filters, granularity);
   if (!source) return null;
 
-  const replacements = [start, end];
+  const from = await resolveAggregateFrom(conn, source, start, end);
+  const replacements = [...from.params, start, end];
   let sql = `
     SELECT
       DATE_FORMAT(date, '%Y-%m-%d') AS date,
-      COALESCE(SUM(net_revenue), 0) AS sales,
+      ${salesSumSql(from)} AS sales,
       COALESCE(SUM(total_orders), 0) AS orders,
       COALESCE(SUM(sessions), 0) AS sessions,
       COALESCE(SUM(sessions_with_cart_additions), 0) AS atc
-    FROM ${source.table}
+    FROM ${from.sql}
     WHERE date >= ? AND date <= ?
   `;
   sql = appendProductTypeWhere(sql, replacements, source.filters);
@@ -891,16 +1044,17 @@ async function queryProductTypeAggregateTotals(
   const source = resolveProductTypeAggregateSource(filters, granularity);
   if (!source) return null;
 
+  const from = await resolveAggregateFrom(conn, source, start, end);
   let sql = `
     SELECT
       COALESCE(SUM(total_orders), 0) AS total_orders,
-      COALESCE(SUM(net_revenue), 0) AS total_sales,
+      ${salesSumSql(from)} AS total_sales,
       COALESCE(SUM(sessions), 0) AS total_sessions,
       COALESCE(SUM(sessions_with_cart_additions), 0) AS total_atc_sessions
-    FROM ${source.table}
+    FROM ${from.sql}
     WHERE date >= ? AND date <= ?
   `;
-  const replacements = [start, end];
+  const replacements = [...from.params, start, end];
   sql = appendProductTypeWhere(sql, replacements, source.filters);
 
   const rows = await conn.query(sql, {
@@ -910,7 +1064,7 @@ async function queryProductTypeAggregateTotals(
   const row = rows?.[0] || {};
   return {
     total_orders: Number(row.total_orders || 0),
-    total_sales: Number(row.total_sales || 0),
+    total_sales: row.total_sales == null ? null : Number(row.total_sales || 0),
     total_sessions: Number(row.total_sessions || 0),
     total_atc_sessions: Number(row.total_atc_sessions || 0),
     cancelled_orders: null,
@@ -918,11 +1072,11 @@ async function queryProductTypeAggregateTotals(
   };
 }
 
-function buildProductTypeAggregateSelect(alias) {
+function buildProductTypeAggregateSelect(alias, hasSales = true) {
   return {
     sql: `
       COALESCE(SUM(CASE WHEN date >= ? AND date <= ? THEN total_orders ELSE 0 END), 0) AS ${alias}_total_orders,
-      COALESCE(SUM(CASE WHEN date >= ? AND date <= ? THEN net_revenue ELSE 0 END), 0) AS ${alias}_total_sales,
+      ${hasSales ? `COALESCE(SUM(CASE WHEN date >= ? AND date <= ? THEN net_revenue ELSE 0 END), 0)` : `IF(? = ?, NULL, NULL)`} AS ${alias}_total_sales,
       COALESCE(SUM(CASE WHEN date >= ? AND date <= ? THEN sessions ELSE 0 END), 0) AS ${alias}_total_sessions,
       COALESCE(SUM(CASE WHEN date >= ? AND date <= ? THEN sessions_with_cart_additions ELSE 0 END), 0) AS ${alias}_total_atc_sessions
     `,
@@ -948,18 +1102,20 @@ async function queryProductTypeAggregatePair(
   const combinedEnd =
     currentRange.end >= previousRange.end ? currentRange.end : previousRange.end;
 
-  const currentSelect = buildProductTypeAggregateSelect("current");
-  const previousSelect = buildProductTypeAggregateSelect("previous");
+  const from = await resolveAggregateFrom(conn, source, combinedStart, combinedEnd);
+  const currentSelect = buildProductTypeAggregateSelect("current", from.hasSales);
+  const previousSelect = buildProductTypeAggregateSelect("previous", from.hasSales);
   let sql = `
     SELECT
       ${currentSelect.sql},
       ${previousSelect.sql}
-    FROM ${source.table}
+    FROM ${from.sql}
     WHERE date >= ? AND date <= ?
   `;
   const replacements = [
     ...currentSelect.replacementsForRange(currentRange.start, currentRange.end),
     ...previousSelect.replacementsForRange(previousRange.start, previousRange.end),
+    ...from.params,
     combinedStart,
     combinedEnd,
   ];
@@ -973,7 +1129,7 @@ async function queryProductTypeAggregatePair(
   return {
     current: {
       total_orders: Number(row.current_total_orders || 0),
-      total_sales: Number(row.current_total_sales || 0),
+      total_sales: row.current_total_sales == null ? null : Number(row.current_total_sales || 0),
       total_sessions: Number(row.current_total_sessions || 0),
       total_atc_sessions: Number(row.current_total_atc_sessions || 0),
       cancelled_orders: null,
@@ -981,7 +1137,7 @@ async function queryProductTypeAggregatePair(
     },
     previous: {
       total_orders: Number(row.previous_total_orders || 0),
-      total_sales: Number(row.previous_total_sales || 0),
+      total_sales: row.previous_total_sales == null ? null : Number(row.previous_total_sales || 0),
       total_sessions: Number(row.previous_total_sessions || 0),
       total_atc_sessions: Number(row.previous_total_atc_sessions || 0),
       cancelled_orders: null,
@@ -1080,20 +1236,19 @@ async function queryUtmSummaryFilterOptions(conn, start, end, filters = {}) {
         replacements: [start, end],
       },
     ),
-    // landing_page_daily is created by aws-pipeline-ec2. Until it exists or has
-    // rows the list is empty, which hides the options. Capped to the busiest
-    // pages in the range so the dropdown stays usable.
+    // Same source as the Product Conversion panel. Capped to the busiest
+    // pages in the range so the dropdown stays usable; a missing table just
+    // yields an empty list (the option is hidden).
     conn
       .query(
         `
         SELECT landing_page_path
-        FROM landing_page_daily
+        FROM mv_product_sessions_by_path_daily
         WHERE date >= ? AND date <= ?
           AND landing_page_path IS NOT NULL
           AND landing_page_path <> ''
-          AND landing_page_path <> '(unknown)'
         GROUP BY landing_page_path
-        ORDER BY SUM(sessions) + SUM(total_orders) * 20 DESC, landing_page_path
+        ORDER BY SUM(sessions) DESC, landing_page_path
         LIMIT 300
       `,
         {

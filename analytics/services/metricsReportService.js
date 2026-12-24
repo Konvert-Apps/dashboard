@@ -9,6 +9,7 @@ const {
   resolveProductTypeAggregateSource,
   appendProductTypeWhere,
   hasProductTypeFilter,
+  queryProductTypeAggregateTotals,
 } = require("./metricsAggregateService");
 const {
   pad2,
@@ -421,19 +422,26 @@ function buildMetricsReportService(deps = {}) {
     // a misleading 0.
     const productTypeSource = resolveProductTypeAggregateSource(filters, "daily");
     if (productTypeSource && !productId) {
-      let sql = `
+      let total;
+      let sql = "";
+      if (productTypeSource.kind === "landing_path") {
+        const totals = await queryProductTypeAggregateTotals(conn, effectiveStart, effectiveEnd, filters);
+        total = Number(totals?.total_sales || 0);
+      } else {
+        sql = `
         SELECT COALESCE(SUM(gross_revenue), 0) AS gross_sales
         FROM ${productTypeSource.table}
         WHERE date >= ? AND date <= ?
       `;
-      const replacements = [effectiveStart, effectiveEnd];
-      sql = appendProductTypeWhere(sql, replacements, productTypeSource.filters);
+        const replacements = [effectiveStart, effectiveEnd];
+        sql = appendProductTypeWhere(sql, replacements, productTypeSource.filters);
 
-      const rows = await conn.query(sql, {
-        type: QueryTypes.SELECT,
-        replacements,
-      });
-      const total = Number(rows?.[0]?.gross_sales || 0);
+        const rows = await conn.query(sql, {
+          type: QueryTypes.SELECT,
+          replacements,
+        });
+        total = Number(rows?.[0]?.gross_sales || 0);
+      }
 
       return {
         metric: "PAYMENT_SPLIT_SALES",
@@ -758,19 +766,26 @@ function buildMetricsReportService(deps = {}) {
     // a misleading 0.
     const productTypeSource = resolveProductTypeAggregateSource(filters, "daily");
     if (productTypeSource && !productId) {
-      let sql = `
+      let total;
+      let sql = "";
+      if (productTypeSource.kind === "landing_path") {
+        const totals = await queryProductTypeAggregateTotals(conn, effectiveStart, effectiveEnd, filters);
+        total = Number(totals?.total_orders || 0);
+      } else {
+        sql = `
         SELECT COALESCE(SUM(total_orders), 0) AS total_orders
         FROM ${productTypeSource.table}
         WHERE date >= ? AND date <= ?
       `;
-      const replacements = [effectiveStart, effectiveEnd];
-      sql = appendProductTypeWhere(sql, replacements, productTypeSource.filters);
+        const replacements = [effectiveStart, effectiveEnd];
+        sql = appendProductTypeWhere(sql, replacements, productTypeSource.filters);
 
-      const rows = await conn.query(sql, {
-        type: QueryTypes.SELECT,
-        replacements,
-      });
-      const total = Number(rows?.[0]?.total_orders || 0);
+        const rows = await conn.query(sql, {
+          type: QueryTypes.SELECT,
+          replacements,
+        });
+        total = Number(rows?.[0]?.total_orders || 0);
+      }
 
       return {
         metric: "ORDER_SPLIT",

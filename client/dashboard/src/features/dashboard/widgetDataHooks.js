@@ -302,7 +302,10 @@ export function useDashboardKpiData({
     : !!utmSource;
   const webVitalsData = useDashboardWebVitalsData(query, "PERFORMANCE", {
     usePerformanceSummary: true,
-    disabled: !showWebVitals,
+    // Web vitals are site-wide, not per landing page: unavailable under that filter.
+    disabled:
+      !showWebVitals ||
+      (Array.isArray(query?.landing_page_path) && query.landing_page_path.length > 0),
   });
 
   useEffect(() => {
@@ -464,6 +467,8 @@ export function useDashboardKpiData({
             prevRtoOrders: m.rto_orders?.previous ?? null,
             prevRtoRate: m.rto_rate?.previous ?? null,
             unavailable: {
+              sales: !!m.total_sales?.unavailable,
+              aov: !!m.average_order_value?.unavailable,
               sessions: !!m.total_sessions?.unavailable,
               atc:
                 !!m.total_atc_sessions?.unavailable || !!m.atc_rate?.unavailable,
@@ -606,6 +611,8 @@ export function useDashboardKpiData({
                   ? (m.rto_orders?.previous ?? 0) / m.total_orders.previous
                   : null,
             unavailable: {
+              sales: !!m.total_sales?.unavailable,
+              aov: !!m.average_order_value?.unavailable,
               sessions: !!m.total_sessions?.unavailable,
               atc:
                 !!m.total_atc_sessions?.unavailable || !!m.atc_rate?.unavailable,

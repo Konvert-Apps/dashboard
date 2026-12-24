@@ -969,7 +969,9 @@ function buildDiscountSnapshotPayload(metrics = {}, source = "db") {
 
 function buildProductTypeSnapshotPayload(metrics = {}, source = "db") {
   const total_orders = Number(metrics.total_orders || 0);
-  const total_sales = Number(metrics.total_sales || 0);
+  // null = no revenue for this scope (landing-path filter on non-product pages) -> cards show "-".
+  const salesUnavailable = metrics.total_sales == null;
+  const total_sales = salesUnavailable ? null : Number(metrics.total_sales || 0);
   const total_sessions = Number(metrics.total_sessions || 0);
   const total_atc_sessions = Number(metrics.total_atc_sessions || 0);
   const conversion_rate = total_sessions > 0 ? total_orders / total_sessions : 0;
@@ -979,7 +981,7 @@ function buildProductTypeSnapshotPayload(metrics = {}, source = "db") {
     total_sessions,
     total_atc_sessions,
     total_ci_events: null,
-    average_order_value: total_orders > 0 ? total_sales / total_orders : 0,
+    average_order_value: salesUnavailable ? null : total_orders > 0 ? total_sales / total_orders : 0,
     conversion_rate,
     conversion_rate_percent: conversion_rate * 100,
     cancelled_orders: null,
@@ -2301,8 +2303,13 @@ function buildMetricsSnapshotService(deps = {}) {
       prev_range: compareRange,
       metrics: {
         total_orders: metric(field("total_orders")),
-        total_sales: metric(field("total_sales")),
-        average_order_value: metric(field("average_order_value")),
+        // null sales = landing-path filter on pages with no revenue data -> "-"
+        total_sales: current.total_sales == null
+          ? buildUnavailableSummaryMetric()
+          : metric(field("total_sales")),
+        average_order_value: current.total_sales == null
+          ? buildUnavailableSummaryMetric()
+          : metric(field("average_order_value")),
         conversion_rate: discountActive
           ? buildUnavailableSummaryMetric()
           : metric(field("conversion_rate_percent")),

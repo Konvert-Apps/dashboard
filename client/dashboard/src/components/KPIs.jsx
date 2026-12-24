@@ -867,7 +867,8 @@ function buildDesktopMetrics({
       compareFormatter: (value) =>
         formatConvertedAmount(value, { maximumFractionDigits: 0 }),
       activeColor: "#10b981",
-      ...createSelectionProps("revenue", "sales"),
+      unavailable: data.unavailable?.sales,
+      ...createSelectionProps("revenue", "sales", data.unavailable?.sales),
     },
     {
       id: "aov",
@@ -881,7 +882,8 @@ function buildDesktopMetrics({
       compareFormatter: (value) =>
         formatConvertedAmount(value, { maximumFractionDigits: 0 }),
       activeColor: "#10b981",
-      ...createSelectionProps("aov", "aov"),
+      unavailable: data.unavailable?.aov,
+      ...createSelectionProps("aov", "aov", data.unavailable?.aov),
     },
     {
       id: "returns",
@@ -1519,6 +1521,9 @@ function KPIs({
   const deviceType = query?.device_type;
   const discountCode = query?.discount_code;
   const city = query?.city;
+  // Revenue-less / site-wide cards show "-" while a landing-page filter is applied.
+  const landingFilterActive =
+    Array.isArray(query?.landing_page_path) && query.landing_page_path.length > 0;
   const { convertAmount, formatConvertedAmount } = useInrCurrency(brandKey, end);
   const { loading, deltaLoading, data, webVitalsData } = useDashboardKpiData({
     query,
@@ -1755,6 +1760,7 @@ function KPIs({
             average={webVitalsData.performanceAvg}
             change={webVitalsData.performanceChange}
             loading={webVitalsData.loading}
+            unavailable={landingFilterActive}
             selected={activeMetric === "performance"}
             radioSelected={selectedMetrics.includes("performance")}
             onSelect={onSelectMetric ? () => onSelectMetric("performance") : undefined}
@@ -1772,6 +1778,7 @@ function KPIs({
     onToggleMetric,
     selectedMetrics,
     showWebVitals,
+    landingFilterActive,
     webVitalsData.loading,
     webVitalsData.performanceAvg,
     webVitalsData.performanceChange,
@@ -1926,6 +1933,7 @@ function KPIs({
                   formatConvertedAmount(value, { maximumFractionDigits: 0 })
                 }
                 activeColor={revenueMode === "G" ? "#10b981" : "#3b82f6"}
+                unavailable={data.unavailable?.sales}
               />
             </Grid>
             <Grid
@@ -1962,6 +1970,7 @@ function KPIs({
                 compareFormatter={(value) =>
                   formatConvertedAmount(value, { maximumFractionDigits: 0 })
                 }
+                unavailable={data.unavailable?.aov}
               />
             </Grid>
             <Grid
@@ -2338,6 +2347,7 @@ function KPIs({
             >
               <KPIStat
                 label="Web Performance(Avg)"
+                unavailable={landingFilterActive}
                 value={webVitalsData.performanceAvg ?? 0}
                 loading={webVitalsData.loading}
                 deltaLoading={webVitalsData.loading}

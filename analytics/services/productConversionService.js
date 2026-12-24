@@ -115,6 +115,30 @@ function buildLandingCvrSql(sources) {
     .join("\n        UNION ALL");
 }
 
+// Revenue of the orders whose visit STARTED on a landing path (shopify_orders.landing_page_path, stored by
+// aws-pipeline-ec2). The collection / page / homepage aggregates only carry sessions + orders, so this fills the
+// Sales column for those rows. Optional: a brand without the column falls back to no landing sales (see
+// runSelectWithCollectionFallback).
+const ORDER_LANDING_PATH_KEY =
+  "(CASE WHEN landing_page_path = '/' THEN '/' ELSE NULLIF(LOWER(TRIM(TRAILING '/' FROM landing_page_path)), '') END)";
+
+function buildLandingSalesSql() {
+  return `
+        SELECT
+          ${ORDER_LANDING_PATH_KEY} AS landing_path,
+          SUM((line_item_price * line_item_quantity) - COALESCE(discount_amount_per_line_item, 0)) AS sales
+        FROM shopify_orders
+        WHERE created_date >= ? AND created_date <= ?
+          AND landing_page_path IS NOT NULL AND landing_page_path <> ''
+        GROUP BY landing_path`;
+}
+
+function isMissingLandingSalesColumn(err) {
+  const e = (err && (err.original || err.parent)) || err || {};
+  if (!(e.code === "ER_BAD_FIELD_ERROR" || e.errno === 1054)) return false;
+  return String(e.message || (err && err.message) || "").includes("landing_page_path");
+}
+
 function landingCvrReplacements(sources, start, end) {
   return sources.flatMap(() => [start, end]);
 }
@@ -158,7 +182,7 @@ function normalizeRequestFilters(query) {
   return filters;
 }
 
-function buildMetricFilterExpression(field, withLanding = false) {
+function buildMetricFilterExpression(field, withLanding = false, withLandingSales = false) {
   switch (field) {
     case "sessions":
       return "s.sessions";
@@ -173,7 +197,7 @@ function buildMetricFilterExpression(field, withLanding = false) {
     case "orders":
       return withLanding ? "COALESCE(o.orders, cc.orders, 0)" : "COALESCE(o.orders, 0)";
     case "sales":
-      return "COALESCE(o.sales, 0)";
+      return withLanding && withLandingSales ? "COALESCE(o.sales, ls.sales, 0)" : "COALESCE(o.sales, 0)";
     case "cvr":
       return withLanding
         ? "(CASE WHEN cc.landing_path IS NOT NULL THEN (CASE WHEN cc.sessions > 0 THEN cc.orders / cc.sessions * 100 ELSE 0 END) WHEN s.sessions > 0 THEN COALESCE(o.orders, 0) / s.sessions * 100 ELSE 0 END)"
@@ -250,7 +274,7 @@ function normalizeProductConversionRequest(query, options = {}) {
   };
 }
 
-function buildProductConditions(spec, baseAlias, withLanding = false) {
+function buildProductConditions(spec, baseAlias, withLanding = false, withLandingSales = false) {
   const conditions = [];
   const replacements = [];
 
@@ -289,7 +313,7 @@ function buildProductConditions(spec, baseAlias, withLanding = false) {
       ) {
         continue;
       }
-      const expression = buildMetricFilterExpression(field, withLanding);
+      const expression = buildMetricFilterExpression(field, withLanding, withLandingSales);
       if (!expression) continue;
       conditions.push(`${expression} ${operator === "gt" ? ">" : "<"} ?`);
       replacements.push(value);
@@ -308,8 +332,9 @@ function buildProductConditions(spec, baseAlias, withLanding = false) {
 }
 
 // landingSources: the LANDING_CVR_SOURCES to join ([] = none).
-function buildBaseCte(spec, includeCompare = false, landingSources = []) {
+function buildBaseCte(spec, includeCompare = false, landingSources = [], landingSales = false) {
   const withLanding = landingSources.length > 0;
+  const withLandingSales = withLanding && landingSales;
   const cutoffCtx =
     includeCompare && hasCompareRange(spec)
       ? buildCompletedHourCutoffContext(spec.start, spec.end, new Date(), spec.timezone)
@@ -367,11 +392,20 @@ function buildBaseCte(spec, includeCompare = false, landingSources = []) {
       withLanding
         ? `,
     landing_cvr_60d AS (${buildLandingCvrSql(landingSources)}
+    )${
+      withLandingSales
+        ? `,
+    landing_sales_60d AS (${buildLandingSalesSql()}
     )`
+        : ""
+    }`
         : ""
     }
   `;
-  const landingReplacements = landingCvrReplacements(landingSources, spec.start, spec.end);
+  const landingReplacements = [
+    ...landingCvrReplacements(landingSources, spec.start, spec.end),
+    ...(withLandingSales ? [spec.start, spec.end] : []),
+  ];
 
   if (!includeCompare || !hasCompareRange(spec)) {
     return {
@@ -431,11 +465,10 @@ function buildBaseCte(spec, includeCompare = false, landingSources = []) {
   const previousSessionsReplacements = previousWithinHourlyRetention
     ? [spec.compareStart, spec.compareEnd, spec.compareEnd, cutoffCtx.cutoffHour]
     : [spec.compareStart, spec.compareEnd];
-  const previousLandingReplacements = landingCvrReplacements(
-    landingSources,
-    spec.compareStart,
-    spec.compareEnd,
-  );
+  const previousLandingReplacements = [
+    ...landingCvrReplacements(landingSources, spec.compareStart, spec.compareEnd),
+    ...(withLandingSales ? [spec.compareStart, spec.compareEnd] : []),
+  ];
 
   return {
     sql: `
@@ -478,7 +511,13 @@ function buildBaseCte(spec, includeCompare = false, landingSources = []) {
         withLanding
           ? `,
       previous_landing_cvr AS (${buildLandingCvrSql(landingSources)}
+      )${
+        withLandingSales
+          ? `,
+      previous_landing_sales AS (${buildLandingSalesSql()}
       )`
+          : ""
+      }`
           : ""
       }
     `,
@@ -504,6 +543,7 @@ function buildSelectSql(
   pagination,
   includeTotalCount = false,
   landingSources = [],
+  landingSales = false,
 ) {
   const includeCompare = hasCompareRange(spec);
   // Collection / store-page / homepage rows have no product_id, so the landing
@@ -511,7 +551,8 @@ function buildSelectSql(
   // product-mapping base).
   const sources = useMappingBase ? [] : landingSources;
   const landingOn = sources.length > 0;
-  const base = buildBaseCte(spec, includeCompare, sources);
+  const landingSalesOn = landingOn && landingSales;
+  const base = buildBaseCte(spec, includeCompare, sources, landingSales);
   const previousSelect = includeCompare
     ? `,
         COALESCE(ps.sessions, 0) AS prev_sessions,
@@ -520,7 +561,7 @@ function buildSelectSql(
         COALESCE(pc.ci_events, 0) AS prev_ci_events,
         CASE WHEN ps.sessions > 0 THEN ROUND(COALESCE(pc.ci_events, 0) / ps.sessions * 100, 4) ELSE 0 END AS prev_checkout_rate,
         ${landingOn ? "COALESCE(po.orders, pcc.orders, 0)" : "COALESCE(po.orders, 0)"} AS prev_orders,
-        COALESCE(po.sales, 0) AS prev_sales,
+        ${landingSalesOn ? "COALESCE(po.sales, pls.sales, 0)" : "COALESCE(po.sales, 0)"} AS prev_sales,
         ${
           landingOn
             ? "CASE WHEN pcc.landing_path IS NOT NULL THEN (CASE WHEN pcc.sessions > 0 THEN ROUND(pcc.orders / pcc.sessions * 100, 4) ELSE 0 END) WHEN ps.sessions > 0 THEN ROUND(COALESCE(po.orders, 0) / ps.sessions * 100, 4) ELSE 0 END"
@@ -535,6 +576,11 @@ function buildSelectSql(
       ${
         landingOn
           ? `LEFT JOIN previous_landing_cvr pcc ON s.product_id IS NULL AND pcc.landing_path = ${LANDING_PATH_KEY}`
+          : ""
+      }
+      ${
+        landingSalesOn
+          ? `LEFT JOIN previous_landing_sales pls ON s.product_id IS NULL AND pls.landing_path = ${LANDING_PATH_KEY}`
           : ""
       }
     `
@@ -552,7 +598,12 @@ function buildSelectSql(
         END`
     : "CASE WHEN s.sessions > 0 THEN ROUND(COALESCE(o.orders, 0) / s.sessions * 100, 4) ELSE 0 END";
   const landingJoin = landingOn
-    ? `LEFT JOIN landing_cvr_60d cc ON s.product_id IS NULL AND cc.landing_path = ${LANDING_PATH_KEY}`
+    ? `LEFT JOIN landing_cvr_60d cc ON s.product_id IS NULL AND cc.landing_path = ${LANDING_PATH_KEY}
+      ${
+        landingSalesOn
+          ? `LEFT JOIN landing_sales_60d ls ON s.product_id IS NULL AND ls.landing_path = ${LANDING_PATH_KEY}`
+          : ""
+      }`
     : "";
   const inventoryCol = `
     NULL AS drr,
@@ -597,7 +648,7 @@ function buildSelectSql(
         COALESCE(c.ci_events, 0) AS ci_events,
         CASE WHEN s.sessions > 0 THEN ROUND(COALESCE(c.ci_events, 0) / s.sessions * 100, 4) ELSE 0 END AS checkout_rate,
         ${ordersExpr} AS orders,
-        COALESCE(o.sales, 0) AS sales,
+        ${landingSalesOn ? "COALESCE(o.sales, ls.sales, 0)" : "COALESCE(o.sales, 0)"} AS sales,
         ${cvrExpr} AS cvr,
         ${inventoryCol}
         ${previousSelect}
@@ -1076,11 +1127,12 @@ function buildProductConversionService() {
     pagination,
     includeTotalCount,
   ) {
-    const attempt = async (sources) => {
+    const attempt = async (sources, landingSales) => {
       const built = buildProductConditions(
         spec,
         baseAlias,
         sources.length > 0 && !useMappingBase,
+        landingSales,
       );
       const selectBuilt = buildSelectSql(
         spec,
@@ -1091,6 +1143,7 @@ function buildProductConversionService() {
         pagination,
         includeTotalCount,
         sources,
+        landingSales,
       );
       return spec.conn.query(selectBuilt.sql, {
         type: QueryTypes.SELECT,
@@ -1098,10 +1151,15 @@ function buildProductConversionService() {
       });
     };
     let sources = useMappingBase ? [] : [...LANDING_CVR_SOURCES];
+    let landingSales = !useMappingBase;
     for (;;) {
       try {
-        return await attempt(sources);
+        return await attempt(sources, landingSales);
       } catch (err) {
+        if (landingSales && isMissingLandingSalesColumn(err)) {
+          landingSales = false;
+          continue;
+        }
         const missing = missingLandingSource(err, sources);
         if (!missing) throw err;
         sources = sources.filter((source) => source !== missing);

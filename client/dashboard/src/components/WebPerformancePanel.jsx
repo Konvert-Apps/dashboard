@@ -55,6 +55,7 @@ export function WebPerformanceCard({
   change,
   showCompare = false,
   loading,
+  unavailable = false,
   selected = false,
   radioSelected = false,
   onSelect,
@@ -116,7 +117,13 @@ export function WebPerformanceCard({
           p: { xs: 1.5, md: 2.25 },
         }}
       >
-        {loading ? (
+        {unavailable ? (
+          <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.25 }}>
+            <Box component="span" className="dz-num" sx={{ fontSize: 44, fontWeight: 620, lineHeight: 1.1 }}>
+              -
+            </Box>
+          </Box>
+        ) : loading ? (
           <Box>
             <Skeleton variant="text" width={160} />
             <Skeleton variant="text" width={120} height={42} />
@@ -222,6 +229,7 @@ export function WebPerformanceCard({
 
 function WebPerformancePanel({
   query,
+  unavailable = false,
   selectedMetrics = [],
   activeMetric = null,
   onSelectMetric,
@@ -230,10 +238,12 @@ function WebPerformancePanel({
   const { performanceAvg, performancePrev, performanceChange, loading } =
     useDashboardWebVitalsData(query, "PERFORMANCE", {
       usePerformanceSummary: true,
+      disabled: unavailable,
     });
 
   return (
     <WebPerformanceCard
+      unavailable={unavailable}
       average={performanceAvg}
       previous={performancePrev}
       change={performanceChange}
