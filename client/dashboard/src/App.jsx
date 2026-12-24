@@ -1131,7 +1131,7 @@ export default function App() {
     if (deviceType && deviceType.length > 0) base.device_type = deviceType;
     if (city && city.length > 0) base.city = city;
     if (productType && productType.length > 0) base.product_type = productType;
-    if (landingPage && landingPage.length > 0) base.landing_page_type = landingPage;
+    if (landingPage && landingPage.length > 0) base.landing_page_path = landingPage;
 
     if (isAuthor) {
       base.refreshKey = authorRefreshKey;

@@ -99,6 +99,7 @@ export default function MobileFilterDrawer({
   const [tempDiscountCode, setTempDiscountCode] = useState(discountCode);
   const [tempDivisionProductType, setTempDivisionProductType] = useState(divisionProductType);
   const [tempDivisionLandingPage, setTempDivisionLandingPage] = useState(divisionLandingPage);
+  const [landingSearch, setLandingSearch] = useState("");
   const [drawerProductOptions, setDrawerProductOptions] = useState(productOptions);
 
   // Product Type State
@@ -1719,6 +1720,15 @@ export default function MobileFilterDrawer({
           {/* DIVISION LANDING PAGE VIEW */}
           {view === "DIVISION_LANDING_PAGE" && (
             <List disablePadding>
+              <Box sx={{ px: 2, py: 1 }}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="Search page path"
+                  value={landingSearch}
+                  onChange={(e) => setLandingSearch(e.target.value)}
+                />
+              </Box>
               <ListItemButton
                 onClick={() => {
                   setTempDivisionLandingPage([]);
@@ -1732,7 +1742,11 @@ export default function MobileFilterDrawer({
                   <CheckIcon fontSize="small" color="primary" />
                 )}
               </ListItemButton>
-              {(utmOptions?.landing_page_types || []).map((typeOption) => {
+              {(utmOptions?.landing_page_paths || [])
+                .filter((p) =>
+                  p.toLowerCase().includes(landingSearch.trim().toLowerCase()),
+                )
+                .map((typeOption) => {
                 const selectedTypes = Array.isArray(tempDivisionLandingPage)
                   ? tempDivisionLandingPage
                   : [];

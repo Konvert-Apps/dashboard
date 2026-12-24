@@ -168,6 +168,7 @@ export default function UnifiedFilterBar({
   const [dateAnchor, setDateAnchor] = useState(null);
   const [brandAnchor, setBrandAnchor] = useState(null);
   const [filterAnchor, setFilterAnchor] = useState(null);
+  const [landingSearch, setLandingSearch] = useState("");
   const [utmSourceAnchor, setUtmSourceAnchor] = useState(null);
   const [utmMediumAnchor, setUtmMediumAnchor] = useState(null);
   const [utmCampaignAnchor, setUtmCampaignAnchor] = useState(null);
@@ -2055,8 +2056,22 @@ export default function UnifiedFilterBar({
                         : {}),
                     }}
                   >
-                    <List dense sx={{ py: 0 }}>
-                      {(utmOptions?.landing_page_types || []).map((type) => {
+                    <Box sx={{ px: 2, pb: 1 }}>
+                      <TextField
+                        size="small"
+                        fullWidth
+                        placeholder="Search page path"
+                        value={landingSearch}
+                        onChange={(e) => setLandingSearch(e.target.value)}
+                        inputProps={{ style: { fontSize: "0.8rem" } }}
+                      />
+                    </Box>
+                    <List dense sx={{ py: 0, maxHeight: 260, overflowY: "auto" }}>
+                      {(utmOptions?.landing_page_paths || [])
+                        .filter((p) =>
+                          p.toLowerCase().includes(landingSearch.trim().toLowerCase()),
+                        )
+                        .map((type) => {
                         const selectedTypes = Array.isArray(landingPage)
                           ? landingPage
                           : landingPage
@@ -2101,11 +2116,11 @@ export default function UnifiedFilterBar({
                           </ListItemButton>
                         );
                       })}
-                      {(!utmOptions?.landing_page_types ||
-                        utmOptions.landing_page_types.length === 0) && (
+                      {(!utmOptions?.landing_page_paths ||
+                        utmOptions.landing_page_paths.length === 0) && (
                         <Box sx={{ p: 2, textAlign: "center" }}>
                           <Typography variant="caption" color="text.secondary">
-                            No landing page data yet
+                            No landing pages found
                           </Typography>
                         </Box>
                       )}

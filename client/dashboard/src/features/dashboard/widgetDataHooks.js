@@ -294,7 +294,7 @@ export function useDashboardKpiData({
   const discountCode = query?.discount_code;
   const city = query?.city;
   const productType = query?.product_type;
-  const landingPage = query?.landing_page_type;
+  const landingPage = query?.landing_page_path;
   const compareStart = query?.compare_start;
   const compareEnd = query?.compare_end;
   const hasScopedUtmSource = Array.isArray(utmSource)
@@ -490,7 +490,7 @@ export function useDashboardKpiData({
                 discount_code: discountCode,
                 city,
                 product_type: productType,
-          landing_page_type: landingPage,
+          landing_page_path: landingPage,
               }
             : {
                 start,
@@ -504,7 +504,7 @@ export function useDashboardKpiData({
                 discount_code: discountCode,
                 city,
                 product_type: productType,
-          landing_page_type: landingPage,
+          landing_page_path: landingPage,
               };
           if (compareStart && compareEnd) {
             base.compare_start = compareStart;
@@ -671,7 +671,7 @@ export function useDashboardTrafficSourceSplitData({ query, mappingRules = [], c
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const productType = query?.product_type;
-  const landingPage = query?.landing_page_type;
+  const landingPage = query?.landing_page_path;
   const hasActiveProductTypeFilter =
     (Array.isArray(productType) && productType.length > 0) ||
     (Array.isArray(landingPage) && landingPage.length > 0);
@@ -822,7 +822,7 @@ export function useDashboardModeOfPaymentData({
   const discountCode = query?.discount_code;
   const city = query?.city;
   const productType = query?.product_type;
-  const landingPage = query?.landing_page_type;
+  const landingPage = query?.landing_page_path;
   const timezone = query?.timezone;
   const compareStart = query?.compare_start;
   const compareEnd = query?.compare_end;
@@ -853,7 +853,7 @@ export function useDashboardModeOfPaymentData({
           discount_code: discountCode,
           city,
           product_type: productType,
-          landing_page_type: landingPage,
+          landing_page_path: landingPage,
         };
 
         const summary = await getPaymentSplitSummary({
@@ -1194,7 +1194,7 @@ export function useDashboardPaymentSplitTrendData({
   const productId = query?.product_id;
   const discountCode = query?.discount_code;
   const productType = query?.product_type;
-  const landingPage = query?.landing_page_type;
+  const landingPage = query?.landing_page_path;
   const hasActiveProductTypeFilter =
     (Array.isArray(productType) && productType.length > 0) ||
     (Array.isArray(landingPage) && landingPage.length > 0);

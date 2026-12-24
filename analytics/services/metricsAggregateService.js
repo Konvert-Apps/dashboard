@@ -70,7 +70,7 @@ function normalizeProductTypes(filters = {}) {
 }
 
 function normalizeLandingPageTypes(filters = {}) {
-  const value = filters.landing_page_type;
+  const value = filters.landing_page_path;
   const list = Array.isArray(value) ? value : value ? [value] : [];
   return list.map((entry) => String(entry || "").trim()).filter(Boolean);
 }
@@ -95,7 +95,7 @@ function resolveProductTypeAggregateSource(filters = {}, granularity = "daily") 
   if (landingTypes.length) {
     return {
       table: "landing_page_daily",
-      filters: { landing_page_type: landingTypes },
+      filters: { landing_page_path: landingTypes },
     };
   }
   const productTypes = normalizeProductTypes(filters);
@@ -110,7 +110,7 @@ function appendProductTypeWhere(sql, replacements, filters = {}) {
   const landingTypes = normalizeLandingPageTypes(filters);
   if (landingTypes.length) {
     replacements.push(...landingTypes);
-    return `${sql} AND landing_page_type IN (${landingTypes.map(() => "?").join(", ")})`;
+    return `${sql} AND landing_page_path IN (${landingTypes.map(() => "?").join(", ")})`;
   }
   const productTypes = normalizeProductTypes(filters);
   if (!productTypes.length) return sql;
@@ -1081,18 +1081,20 @@ async function queryUtmSummaryFilterOptions(conn, start, end, filters = {}) {
       },
     ),
     // landing_page_daily is created by aws-pipeline-ec2. Until it exists or has
-    // rows the list is empty, which hides the options (selecting one would have
-    // no data to filter on anyway).
+    // rows the list is empty, which hides the options. Capped to the busiest
+    // pages in the range so the dropdown stays usable.
     conn
       .query(
         `
-        SELECT DISTINCT landing_page_type
+        SELECT landing_page_path
         FROM landing_page_daily
         WHERE date >= ? AND date <= ?
-          AND landing_page_type IS NOT NULL
-          AND landing_page_type <> ''
-          AND landing_page_type <> 'Unknown'
-        ORDER BY landing_page_type
+          AND landing_page_path IS NOT NULL
+          AND landing_page_path <> ''
+          AND landing_page_path <> '(unknown)'
+        GROUP BY landing_page_path
+        ORDER BY SUM(sessions) + SUM(total_orders) * 20 DESC, landing_page_path
+        LIMIT 300
       `,
         {
           type: QueryTypes.SELECT,
@@ -1111,8 +1113,8 @@ async function queryUtmSummaryFilterOptions(conn, start, end, filters = {}) {
     discount_codes: discountRows.map((row) => row.discount_code).filter(Boolean),
     city: cityRows.map((row) => row.city).filter(Boolean),
     product_types: productTypeRows.map((row) => row.product_type).filter(Boolean),
-    landing_page_types: landingRows
-      .map((row) => row.landing_page_type)
+    landing_page_paths: landingRows
+      .map((row) => row.landing_page_path)
       .filter(Boolean),
   };
 }

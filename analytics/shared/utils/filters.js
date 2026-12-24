@@ -176,7 +176,7 @@ function extractFilters(req) {
     discount_code,
     city,
     product_type,
-    landing_page_type,
+    landing_page_path,
   } = req.query;
 
   // Suppress UTM filters for date ranges exceeding the data restriction period (31 days by default) to prevent heavy queries.
@@ -201,7 +201,7 @@ function extractFilters(req) {
     discount_code: extractSingleParam(discount_code),
     city: extractUtmParam(city),
     product_type: extractUtmParam(product_type),
-    landing_page_type: extractUtmParam(landing_page_type),
+    landing_page_path: extractUtmParam(landing_page_path),
   };
 }
 

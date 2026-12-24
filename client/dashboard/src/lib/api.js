@@ -49,7 +49,7 @@ function appendBrandKey(params, source) {
   if (source?.discount_code) out.discount_code = source.discount_code;
   if (source?.city) out.city = source.city;
   if (source?.product_type) out.product_type = source.product_type;
-  if (source?.landing_page_type) out.landing_page_type = source.landing_page_type;
+  if (source?.landing_page_path) out.landing_page_path = source.landing_page_path;
   if (source?.refreshKey) out.refreshKey = source.refreshKey;
   return out;
 }
@@ -1300,7 +1300,7 @@ export async function getHourlyTrend(args) {
   if (args.product_id) base.product_id = args.product_id;
   if (args.discount_code) base.discount_code = args.discount_code;
   if (args.product_type) base.product_type = args.product_type;
-  if (args.landing_page_type) base.landing_page_type = args.landing_page_type;
+  if (args.landing_page_path) base.landing_page_path = args.landing_page_path;
   const params = appendBrandKey(base, args);
   const json = await getJSON("/metrics/hourly-trend", params);
   const comparison = json?.comparison;
@@ -1338,7 +1338,7 @@ export async function getDailyTrend(args) {
   if (args.product_id) base.product_id = args.product_id;
   if (args.discount_code) base.discount_code = args.discount_code;
   if (args.product_type) base.product_type = args.product_type;
-  if (args.landing_page_type) base.landing_page_type = args.landing_page_type;
+  if (args.landing_page_path) base.landing_page_path = args.landing_page_path;
   const params = appendBrandKey(base, args);
   const json = await getJSON("/metrics/daily-trend", params);
   return {
@@ -1820,7 +1820,7 @@ export async function getMonthlyTrend(args) {
   if (args.product_id) base.product_id = args.product_id;
   if (args.discount_code) base.discount_code = args.discount_code;
   if (args.product_type) base.product_type = args.product_type;
-  if (args.landing_page_type) base.landing_page_type = args.landing_page_type;
+  if (args.landing_page_path) base.landing_page_path = args.landing_page_path;
   const params = appendBrandKey(base, args);
   const json = await getJSON("/metrics/monthly-trend", params);
   return {

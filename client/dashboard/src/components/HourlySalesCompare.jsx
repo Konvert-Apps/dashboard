@@ -810,7 +810,7 @@ export default memo(function HourlySalesCompare({
   const productId = query?.product_id;
   const discountCode = query?.discount_code;
   const productType = query?.product_type;
-  const landingPage = query?.landing_page_type;
+  const landingPage = query?.landing_page_path;
   // The product-type / landing-page aggregates have no hourly grain — Hourly
   // view is disabled while either filter is active (see Division filters).
   const hasActiveProductTypeFilter =
@@ -976,7 +976,7 @@ export default memo(function HourlySalesCompare({
         discount_code: discountCode,
         city: query?.city,
         product_type: productType,
-        landing_page_type: landingPage,
+        landing_page_path: landingPage,
       };
       const fetcher =
         viewMode === "monthly"
