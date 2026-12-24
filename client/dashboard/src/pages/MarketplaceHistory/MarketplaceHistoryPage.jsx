@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Skeleton, Stack } from "@mui/material";
 import { PageHeader } from "../../components/datum/index.js";
+import { FunnelRangeOrDatePicker } from "../../components/DailyFunnelPanel.jsx";
 import { getMarketplaceOverview } from "../../lib/api.js";
-import { kpis, rangeParams, shortDay } from "./marketplaceFormat.js";
-import FilterRow from "./components/FilterRow.jsx";
+import { kpis, productOptions, rangeParams, shortDay } from "./marketplaceFormat.js";
+import PageFilters from "./components/PageFilters.jsx";
 import KpiRow from "./components/KpiRow.jsx";
-import GapChart from "./components/GapChart.jsx";
-import ProductTable from "./components/ProductTable.jsx";
 import ProductHistory from "./components/ProductHistory.jsx";
 import "./marketplace.css";
 
@@ -35,9 +34,8 @@ function useOverview(brandKey, params, pincode, attempt) {
 function Page({ brandKey }) {
   const [preset, setPreset] = useState("3M");
   const [custom, setCustom] = useState(null);
-  const [unit, setUnit] = useState("pct");
+  const [marketplace, setMarketplace] = useState("all");
   const [pincode, setPincode] = useState("");
-  const [hidden, setHidden] = useState([]);
   const [variantId, setVariantId] = useState(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -45,15 +43,15 @@ function Page({ brandKey }) {
   const { data, loading, error } = useOverview(brandKey, params, pincode, attempt);
 
   const marketplaces = data?.marketplaces || [];
-  const codes = marketplaces.map((m) => m.code).filter((c) => !hidden.includes(c));
-  const shown = marketplaces.filter((m) => codes.includes(m.code));
   const names = Object.fromEntries(marketplaces.map((m) => [m.code, m.name]));
+  const codes = marketplace === "all" ? marketplaces.map((m) => m.code) : [marketplace];
   const products = data?.products || [];
+  // Only products listed on the chosen marketplace(s) are offered and counted.
   const rows = products.filter((row) => codes.some((code) => row.cells[code]?.state !== "unlisted"));
-  const known = products.some((p) => p.sizes.some((s) => s.variantId === variantId));
-  const selected = known ? variantId : rows[0]?.variantId ?? null;
-
-  const select = (id) => setVariantId(id);
+  const options = productOptions(rows);
+  const selected = options.some((o) => o.variantId === variantId) ? variantId : options[0]?.variantId ?? null;
+  const label = options.find((o) => o.variantId === selected)?.label;
+  const hasProducts = data && data.available !== false && products.length > 0;
 
   return (
     <div className="mh-page">
@@ -61,21 +59,31 @@ function Page({ brandKey }) {
         title="Marketplace history"
         description="How our website prices compare with marketplaces, and how both moved over time."
         meta={data?.asOf ? [`Latest price check: ${shortDay(data.asOf)}`, `History since ${shortDay(data.firstDay)}`] : []}
+        actions={(
+          <FunnelRangeOrDatePicker
+            compact
+            startDate={params.start || data?.firstDay}
+            endDate={params.end || data?.asOf}
+            onApply={(start, end) => setCustom({ start, end })}
+          />
+        )}
       />
-      <FilterRow
-        preset={preset}
-        custom={custom}
-        onPreset={(value) => { setPreset(value); setCustom(null); }}
-        onCustom={setCustom}
-        unit={unit}
-        onUnit={setUnit}
-        marketplaces={marketplaces}
-        selected={codes}
-        onSelected={(next) => setHidden(marketplaces.map((m) => m.code).filter((c) => !next.includes(c)))}
-        pincodes={data?.pincodes || []}
-        pincode={data?.pincode || pincode}
-        onPincode={setPincode}
-      />
+
+      {hasProducts && (
+        <PageFilters
+          preset={custom ? null : preset}
+          onPreset={(value) => { setPreset(value); setCustom(null); }}
+          productOptions={options}
+          variantId={selected}
+          onVariant={setVariantId}
+          marketplaces={marketplaces}
+          marketplace={marketplace}
+          onMarketplace={setMarketplace}
+          pincodes={data.pincodes || []}
+          pincode={data.pincode || pincode}
+          onPincode={setPincode}
+        />
+      )}
 
       {error && (
         <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}>
@@ -85,8 +93,7 @@ function Page({ brandKey }) {
       {loading && !data && !error && (
         <Stack spacing={1.5} role="status" aria-label="Loading marketplace prices">
           <Skeleton variant="rounded" height={92} />
-          <Skeleton variant="rounded" height={340} />
-          <Skeleton variant="rounded" height={260} />
+          <Skeleton variant="rounded" height={420} />
         </Stack>
       )}
       {data && data.available === false && (
@@ -95,20 +102,16 @@ function Page({ brandKey }) {
       {data && data.available !== false && products.length === 0 && (
         <Alert severity="info">No marketplace listings yet. They appear once matches are made or approved.</Alert>
       )}
-      {data && data.available !== false && products.length > 0 && (
+      {hasProducts && (
         <Stack spacing={2.5} sx={{ opacity: loading ? 0.6 : 1 }} aria-busy={loading}>
           <KpiRow summary={kpis(rows, codes)} names={names} asOf={data.asOf} />
-          <GapChart series={data.series} codes={codes} names={names} unit={unit} />
-          <ProductTable rows={rows} marketplaces={shown} unit={unit} selectedVariant={selected} onSelect={select} />
           <ProductHistory
             brandKey={brandKey}
-            products={products}
             variantId={selected}
-            onSelect={select}
-            preset={preset}
-            custom={custom}
+            label={label}
+            params={params}
+            marketplace={marketplace}
             pincode={data.pincode}
-            unit={unit}
           />
         </Stack>
       )}

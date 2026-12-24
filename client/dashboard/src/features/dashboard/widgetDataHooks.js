@@ -294,6 +294,7 @@ export function useDashboardKpiData({
   const discountCode = query?.discount_code;
   const city = query?.city;
   const productType = query?.product_type;
+  const landingPage = query?.landing_page_type;
   const compareStart = query?.compare_start;
   const compareEnd = query?.compare_end;
   const hasScopedUtmSource = Array.isArray(utmSource)
@@ -489,6 +490,7 @@ export function useDashboardKpiData({
                 discount_code: discountCode,
                 city,
                 product_type: productType,
+          landing_page_type: landingPage,
               }
             : {
                 start,
@@ -502,6 +504,7 @@ export function useDashboardKpiData({
                 discount_code: discountCode,
                 city,
                 product_type: productType,
+          landing_page_type: landingPage,
               };
           if (compareStart && compareEnd) {
             base.compare_start = compareStart;
@@ -644,6 +647,7 @@ export function useDashboardKpiData({
     isProductScoped,
     onLoaded,
     productType,
+    landingPage,
     refreshKey,
     salesChannel,
     scopedProductId,
@@ -667,8 +671,10 @@ export function useDashboardTrafficSourceSplitData({ query, mappingRules = [], c
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const productType = query?.product_type;
+  const landingPage = query?.landing_page_type;
   const hasActiveProductTypeFilter =
-    Array.isArray(productType) && productType.length > 0;
+    (Array.isArray(productType) && productType.length > 0) ||
+    (Array.isArray(landingPage) && landingPage.length > 0);
 
   useEffect(() => {
     let cancelled = false;
@@ -816,6 +822,7 @@ export function useDashboardModeOfPaymentData({
   const discountCode = query?.discount_code;
   const city = query?.city;
   const productType = query?.product_type;
+  const landingPage = query?.landing_page_type;
   const timezone = query?.timezone;
   const compareStart = query?.compare_start;
   const compareEnd = query?.compare_end;
@@ -846,6 +853,7 @@ export function useDashboardModeOfPaymentData({
           discount_code: discountCode,
           city,
           product_type: productType,
+          landing_page_type: landingPage,
         };
 
         const summary = await getPaymentSplitSummary({
@@ -998,6 +1006,7 @@ export function useDashboardModeOfPaymentData({
     getPaymentSalesSplit,
     productId,
     productType,
+    landingPage,
     salesChannel,
     start,
     timezone,
@@ -1185,8 +1194,10 @@ export function useDashboardPaymentSplitTrendData({
   const productId = query?.product_id;
   const discountCode = query?.discount_code;
   const productType = query?.product_type;
+  const landingPage = query?.landing_page_type;
   const hasActiveProductTypeFilter =
-    Array.isArray(productType) && productType.length > 0;
+    (Array.isArray(productType) && productType.length > 0) ||
+    (Array.isArray(landingPage) && landingPage.length > 0);
   const compareStart = query?.compare_start;
   const compareEnd = query?.compare_end;
   const queryTimezone = query?.timezone;

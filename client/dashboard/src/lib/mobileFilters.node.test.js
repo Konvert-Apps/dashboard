@@ -10,6 +10,7 @@ const none = {
   city: [],
   deviceType: [],
   productType: [],
+  landingPage: [],
   discountCode: "",
 };
 const pick = (extra) => ({ ...none, ...extra });
@@ -36,6 +37,7 @@ test("each exclusive filter locks out all the others but not itself", () => {
     city: ["Pune"],
     deviceType: ["Mobile"],
     productType: ["Perfume"],
+    landingPage: ["Home"],
   };
   for (const [key, value] of Object.entries(cases)) {
     const blocked = blockedFilters(pick({ [key]: value }));

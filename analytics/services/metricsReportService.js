@@ -8,6 +8,7 @@ const {
   appendDiscountWhere,
   resolveProductTypeAggregateSource,
   appendProductTypeWhere,
+  hasProductTypeFilter,
 } = require("./metricsAggregateService");
 const {
   pad2,
@@ -85,9 +86,7 @@ function hasCityFilter(filters = {}) {
 // this file, so it never silently reads the unfiltered rollup for a request
 // that actually has a filter applied.
 function isUnfilteredPaymentRequest(filters = {}, productId = "") {
-  const hasProductType = Array.isArray(filters.product_type)
-    ? filters.product_type.length > 0
-    : !!filters.product_type;
+  const hasProductType = hasProductTypeFilter(filters);
   return !(
     productId ||
     hasCityFilter(filters) ||

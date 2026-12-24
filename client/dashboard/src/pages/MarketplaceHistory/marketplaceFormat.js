@@ -59,6 +59,21 @@ export function gapText(gap, unit) {
   return unit === "abs" ? `${arrow} ${money(Math.abs(gap.abs))}` : `${arrow} ${Math.round(Math.abs(gap.pct))}%`;
 }
 
+// "▼ 13% (₹199)": both the percentage and the rupee gap.
+export function gapBoth(gap) {
+  const state = band(gap?.pct);
+  if (state === "none") return DASH;
+  if (state === "par") return "at par";
+  return `${gap.pct < 0 ? "▼" : "▲"} ${Math.round(Math.abs(gap.pct))}% (${money(Math.abs(gap.abs))})`;
+}
+
+// One dropdown entry per size of every product row; "Name · size" when a product has several sizes.
+export function productOptions(rows) {
+  return rows.flatMap((row) => (row.sizes?.length > 1
+    ? row.sizes.map((s) => ({ variantId: s.variantId, label: `${row.product} · ${s.label}` }))
+    : [{ variantId: row.variantId, label: row.product }]));
+}
+
 export function signed(value, unit) {
   if (value === null || value === undefined) return DASH;
   const sign = value > 0 ? "+" : value < 0 ? "−" : "";
@@ -73,12 +88,6 @@ export function median(values) {
 }
 
 const priced = (row, codes) => codes.map((code) => [code, row.cells[code]]).filter(([, cell]) => cell?.state === "ok");
-
-// Lowest marketplace price of a row among the selected marketplaces, in stock only.
-export function cheapest(row, codes) {
-  const best = priced(row, codes).sort(([, a], [, b]) => a.price - b.price)[0];
-  return best ? { code: best[0], price: best[1].price } : null;
-}
 
 export function kpis(rows, codes) {
   const listed = rows.filter((row) => codes.some((code) => row.live.includes(code)));
@@ -100,36 +109,6 @@ export function kpis(rows, codes) {
     deepBelow: new Set(gaps.filter((g) => g.pct <= -15).map((g) => g.row.variantId)).size,
     cheapest: byCode[0] || null,
   };
-}
-
-// Chart rows from the overview series; a marketplace without a value on a day is left as a gap.
-export function gapRows(series, codes, { basis, stat, unit }) {
-  return series.map((point) => {
-    const row = { time: dayTime(point.date) };
-    for (const code of codes) row[code] = point[basis]?.[code]?.[stat]?.[unit] ?? null;
-    return row;
-  });
-}
-
-// The most recent value of each marketplace line, with how many products it covers.
-export function latestPoints(series, codes, { basis, stat, unit }) {
-  return codes.map((code) => {
-    for (let i = series.length - 1; i >= 0; i -= 1) {
-      const value = series[i][basis]?.[code];
-      if (value?.n) return { code, value: value[stat][unit], n: value.n, date: series[i].date };
-    }
-    return { code, value: null, n: 0, date: null };
-  });
-}
-
-export function latestSentence(points, names, unit) {
-  const parts = points.filter((p) => p.value !== null).sort((a, b) => a.value - b.value).map((p) => {
-    const name = names[p.code] || p.code;
-    if (unit === "pct" ? Math.abs(p.value) <= 1 : p.value === 0) return `${name} at par`;
-    const size = unit === "abs" ? money(Math.abs(p.value)) : `${Math.round(Math.abs(p.value))}%`;
-    return `${name} ${size} ${p.value < 0 ? "below" : "above"}`;
-  });
-  return parts.length ? `Latest: ${parts.join(", ")}.` : "No prices in this range yet.";
 }
 
 export function stats(values) {
@@ -163,26 +142,4 @@ export function outOfStockSpans(series, code) {
   }
   if (open) spans.push(open);
   return spans;
-}
-
-// Spreadsheet programs run cells that start like a formula, so those are quoted as text.
-function csvCell(value) {
-  let text = value === null || value === undefined ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text) && Number.isNaN(Number(text))) text = `'${text}`;
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-export function toCsv(rows, marketplaces) {
-  const header = ["Product", "Size", "Our price", "MRP", ...marketplaces.flatMap((m) => [`${m.name} price`, `${m.name} gap %`]),
-    "Order rank"];
-  const state = { unlisted: "not listed", unread: "not read", oos: "out of stock" };
-  const lines = rows.map((row) => [
-    row.product, row.size, row.ourPrice, row.mrp,
-    ...marketplaces.flatMap((m) => {
-      const cell = row.cells[m.code];
-      return cell?.state === "ok" ? [cell.price, cell.gap?.pct] : [state[cell?.state] || "", ""];
-    }),
-    row.rank,
-  ]);
-  return [header, ...lines].map((line) => line.map(csvCell).join(",")).join("\n");
 }

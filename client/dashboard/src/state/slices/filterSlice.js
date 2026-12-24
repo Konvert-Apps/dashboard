@@ -93,6 +93,7 @@ const filterSlice = createSlice({
     deviceType: [],
     city: [],
     productType: [],
+    landingPage: [],
   },
   reducers: {
     setRange(state, action) {
@@ -211,8 +212,18 @@ const filterSlice = createSlice({
         state.productType = [];
       }
     },
+    setLandingPage(state, action) {
+      const payload = action.payload;
+      if (Array.isArray(payload)) {
+        state.landingPage = payload;
+      } else if (typeof payload === 'string') {
+        state.landingPage = payload ? [payload] : [];
+      } else {
+        state.landingPage = [];
+      }
+    },
   },
 });
 
-export const { setRange, setCompareMode, setCompareDateRange, setTrendMetricSelection, setProductSelection, setUtm, setSalesChannel, setDeviceType, setDiscountCode, setCity, setProductType } = filterSlice.actions;
+export const { setRange, setCompareMode, setCompareDateRange, setTrendMetricSelection, setProductSelection, setUtm, setSalesChannel, setDeviceType, setDiscountCode, setCity, setProductType, setLandingPage } = filterSlice.actions;
 export default filterSlice.reducer;

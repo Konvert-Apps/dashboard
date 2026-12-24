@@ -85,6 +85,9 @@ export default function MobileFilterDrawer({
   divisionProductType = [],
   onDivisionProductTypeChange,
   showDivisionProductType = true,
+  divisionLandingPage = [],
+  onDivisionLandingPageChange,
+  showDivisionLandingPage = false,
 }) {
   // Local state for deferred application
   const [tempBrand, setTempBrand] = useState(brandKey);
@@ -95,6 +98,7 @@ export default function MobileFilterDrawer({
   const [tempDeviceType, setTempDeviceType] = useState(deviceType);
   const [tempDiscountCode, setTempDiscountCode] = useState(discountCode);
   const [tempDivisionProductType, setTempDivisionProductType] = useState(divisionProductType);
+  const [tempDivisionLandingPage, setTempDivisionLandingPage] = useState(divisionLandingPage);
   const [drawerProductOptions, setDrawerProductOptions] = useState(productOptions);
 
   // Product Type State
@@ -135,9 +139,10 @@ export default function MobileFilterDrawer({
       setTempDiscountCode(discountCode);
       setTempProductTypes(productTypes || []);
       setTempDivisionProductType(divisionProductType || []);
+      setTempDivisionLandingPage(divisionLandingPage || []);
       setView("ROOT");
     }
-  }, [open, brandKey, productValue, utm, salesChannel, city, deviceType, discountCode, divisionProductType]); // Removed productTypes to prevent reset loop
+  }, [open, brandKey, productValue, utm, salesChannel, city, deviceType, discountCode, divisionProductType, divisionLandingPage]); // Removed productTypes to prevent reset loop
 
   useEffect(() => {
     setDrawerProductOptions(productOptions);
@@ -268,7 +273,7 @@ export default function MobileFilterDrawer({
 
   const handleBack = () => {
     if (
-      ["BRAND", "PRODUCT", "UTM", "SALES_CHANNEL", "CITY", "DEVICE_TYPE", "DISCOUNT", "DIVISION_PRODUCT_TYPE"].includes(view)
+      ["BRAND", "PRODUCT", "UTM", "SALES_CHANNEL", "CITY", "DEVICE_TYPE", "DISCOUNT", "DIVISION_PRODUCT_TYPE", "DIVISION_LANDING_PAGE"].includes(view)
     ) {
       setView("ROOT");
     } else if (["UTM_SOURCE", "UTM_MEDIUM", "UTM_CAMPAIGN"].includes(view)) {
@@ -327,6 +332,8 @@ export default function MobileFilterDrawer({
         return "Discount Code";
       case "DIVISION_PRODUCT_TYPE":
         return "Product Type";
+      case "DIVISION_LANDING_PAGE":
+        return "Landing Page";
       default:
         return "Filters";
     }
@@ -414,6 +421,7 @@ export default function MobileFilterDrawer({
       city: tempCity,
       deviceType: tempDeviceType,
       productType: tempDivisionProductType,
+      landingPage: tempDivisionLandingPage,
       discountCode: tempDiscountCode,
     },
     { canSync: allowProductUtmSync },
@@ -426,6 +434,7 @@ export default function MobileFilterDrawer({
   const isCityBlocked = blocked.city;
   const isDiscountBlocked = blocked.discountCode;
   const isDivisionProductTypeBlocked = blocked.productType;
+  const isDivisionLandingPageBlocked = blocked.landingPage;
 
   const handleClearAll = () => {
     if (onUtmChange) onUtmChange({ source: "", medium: "", campaign: "" });
@@ -436,6 +445,7 @@ export default function MobileFilterDrawer({
     if (onDeviceTypeChange) onDeviceTypeChange([]);
     if (onDiscountCodeChange) onDiscountCodeChange("");
     if (onDivisionProductTypeChange) onDivisionProductTypeChange([]);
+    if (onDivisionLandingPageChange) onDivisionLandingPageChange([]);
     onClose();
   };
 
@@ -449,6 +459,7 @@ export default function MobileFilterDrawer({
       city: tempCity,
       deviceType: tempDeviceType,
       productType: tempDivisionProductType,
+      landingPage: tempDivisionLandingPage,
       discountCode: tempDiscountCode,
     };
     const apply = {
@@ -458,6 +469,7 @@ export default function MobileFilterDrawer({
       city: onCityChange,
       deviceType: onDeviceTypeChange,
       productType: onDivisionProductTypeChange,
+      landingPage: onDivisionLandingPageChange,
       discountCode: onDiscountCodeChange,
     };
     const current = {
@@ -467,6 +479,7 @@ export default function MobileFilterDrawer({
       city,
       deviceType,
       productType: divisionProductType,
+      landingPage: divisionLandingPage,
       discountCode,
     };
     changedFilters(next, current).forEach((key) => apply[key]?.(next[key]));
@@ -545,6 +558,7 @@ export default function MobileFilterDrawer({
         (Array.isArray(city) ? city.length > 0 : city) ||
         (Array.isArray(deviceType) ? deviceType.length > 0 : deviceType) ||
         divisionProductType?.length > 0 ||
+        divisionLandingPage?.length > 0 ||
         discountCode) && (
         <Fade in={true} timeout={500}>
           <Box
@@ -701,6 +715,23 @@ export default function MobileFilterDrawer({
                       onDelete={() => {
                         if (onDivisionProductTypeChange) onDivisionProductTypeChange([]);
                         setTempDivisionProductType([]);
+                      }}
+                      size="small"
+                      isDark={isDark}
+                      sx={{ borderRadius: "9999px" }}
+                    />
+                  </div>
+                </Grow>
+              )}
+              {/* Division Landing Page Chip */}
+              {divisionLandingPage?.length > 0 && (
+                <Grow in={true}>
+                  <div>
+                    <GlassChip
+                      label={`Landing page: ${[].concat(divisionLandingPage).join(", ")}`}
+                      onDelete={() => {
+                        if (onDivisionLandingPageChange) onDivisionLandingPageChange([]);
+                        setTempDivisionLandingPage([]);
                       }}
                       size="small"
                       isDark={isDark}
@@ -1052,6 +1083,34 @@ export default function MobileFilterDrawer({
                           ? tempDivisionProductType.join(", ")
                           : "All"
                         : tempDivisionProductType || "All"}
+                    </Typography>
+                  </Box>
+                  <ChevronRightIcon color="action" />
+                </ListItemButton>
+              )}
+
+              {/* DIVISION LANDING PAGE Item */}
+              {showDivisionLandingPage && (
+                <ListItemButton
+                  onClick={() => setView("DIVISION_LANDING_PAGE")}
+                  disabled={isDivisionLandingPageBlocked}
+                  sx={{ py: 2, justifyContent: "space-between" }}
+                >
+                  <Box>
+                    <Typography
+                      variant="body2"
+                      color="text.secondary"
+                      sx={{ fontSize: 12 }}
+                    >
+                      Landing Page
+                    </Typography>
+                    <Typography variant="body1" fontSize={14} fontWeight={500}>
+                      {isDivisionLandingPageBlocked
+                        ? "Clear other filters first"
+                        : Array.isArray(tempDivisionLandingPage) &&
+                            tempDivisionLandingPage.length > 0
+                          ? tempDivisionLandingPage.join(", ")
+                          : "All"}
                     </Typography>
                   </Box>
                   <ChevronRightIcon color="action" />
@@ -1643,6 +1702,50 @@ export default function MobileFilterDrawer({
                         ? selectedTypes.filter((value) => value !== typeOption)
                         : [...selectedTypes, typeOption];
                       setTempDivisionProductType(nextTypes);
+                    }}
+                    selected={isSelected}
+                    sx={{ py: 1.5 }}
+                  >
+                    <ListItemText primary={typeOption} />
+                    {isSelected && (
+                      <CheckIcon fontSize="small" color="primary" />
+                    )}
+                  </ListItemButton>
+                );
+              })}
+            </List>
+          )}
+
+          {/* DIVISION LANDING PAGE VIEW */}
+          {view === "DIVISION_LANDING_PAGE" && (
+            <List disablePadding>
+              <ListItemButton
+                onClick={() => {
+                  setTempDivisionLandingPage([]);
+                  handleBack();
+                }}
+                selected={!tempDivisionLandingPage || tempDivisionLandingPage.length === 0}
+                sx={{ py: 1.5 }}
+              >
+                <ListItemText primary="All" />
+                {(!tempDivisionLandingPage || tempDivisionLandingPage.length === 0) && (
+                  <CheckIcon fontSize="small" color="primary" />
+                )}
+              </ListItemButton>
+              {(utmOptions?.landing_page_types || []).map((typeOption) => {
+                const selectedTypes = Array.isArray(tempDivisionLandingPage)
+                  ? tempDivisionLandingPage
+                  : [];
+                const isSelected = selectedTypes.includes(typeOption);
+                return (
+                  <ListItemButton
+                    key={typeOption}
+                    onClick={() => {
+                      setTempDivisionLandingPage(
+                        isSelected
+                          ? selectedTypes.filter((value) => value !== typeOption)
+                          : [...selectedTypes, typeOption],
+                      );
                     }}
                     selected={isSelected}
                     sx={{ py: 1.5 }}

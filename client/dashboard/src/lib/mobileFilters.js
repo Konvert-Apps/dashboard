@@ -12,6 +12,7 @@ const comparable = {
   city: (value) => [...toList(value)].sort(),
   deviceType: (value) => [...toList(value)].sort(),
   productType: (value) => [...toList(value)].sort(),
+  landingPage: (value) => [...toList(value)].sort(),
   discountCode: (value) => value || "",
 };
 
@@ -35,9 +36,10 @@ export function blockedFilters(selection, { canSync = false } = {}) {
     city: toList(selection.city).length > 0,
     deviceType: toList(selection.deviceType).length > 0,
     productType: toList(selection.productType).length > 0,
+    landingPage: toList(selection.landingPage).length > 0,
     discountCode: !!selection.discountCode,
   };
-  const exclusive = ["salesChannel", "deviceType", "city", "discountCode", "productType"];
+  const exclusive = ["salesChannel", "deviceType", "city", "discountCode", "productType", "landingPage"];
   const anyExclusive = exclusive.some((key) => has[key]);
   const hasUtm = has.source || has.otherUtm;
   const group = (own) => exclusive.some((key) => key !== own && has[key]) || has.product || hasUtm;

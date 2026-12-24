@@ -69,15 +69,35 @@ function normalizeProductTypes(filters = {}) {
   return list.map((entry) => String(entry || "").trim()).filter(Boolean);
 }
 
+function normalizeLandingPageTypes(filters = {}) {
+  const value = filters.landing_page_type;
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  return list.map((entry) => String(entry || "").trim()).filter(Boolean);
+}
+
+// True when either the product-type or the landing-page filter is active —
+// both are served by a daily-only aggregate table with the same columns, so
+// every product-type code path (snapshot, report, widgets) handles both.
 function hasProductTypeFilter(filters = {}) {
-  return normalizeProductTypes(filters).length > 0;
+  return (
+    normalizeProductTypes(filters).length > 0 ||
+    normalizeLandingPageTypes(filters).length > 0
+  );
 }
 
 function resolveProductTypeAggregateSource(filters = {}, granularity = "daily") {
-  // mv_product_type_funnel_daily has no hourly grain — always unavailable at
-  // hourly granularity so callers fall through / fail loudly instead of
-  // silently serving unfiltered data.
+  // The aggregates have no hourly grain — always unavailable at hourly
+  // granularity so callers fall through / fail loudly instead of silently
+  // serving unfiltered data.
   if (granularity === "hourly") return null;
+  // Landing page takes precedence; the two filters cannot be combined.
+  const landingTypes = normalizeLandingPageTypes(filters);
+  if (landingTypes.length) {
+    return {
+      table: "landing_page_daily",
+      filters: { landing_page_type: landingTypes },
+    };
+  }
   const productTypes = normalizeProductTypes(filters);
   if (!productTypes.length) return null;
   return {
@@ -87,6 +107,11 @@ function resolveProductTypeAggregateSource(filters = {}, granularity = "daily") 
 }
 
 function appendProductTypeWhere(sql, replacements, filters = {}) {
+  const landingTypes = normalizeLandingPageTypes(filters);
+  if (landingTypes.length) {
+    replacements.push(...landingTypes);
+    return `${sql} AND landing_page_type IN (${landingTypes.map(() => "?").join(", ")})`;
+  }
   const productTypes = normalizeProductTypes(filters);
   if (!productTypes.length) return sql;
   replacements.push(...productTypes);
@@ -966,7 +991,7 @@ async function queryProductTypeAggregatePair(
 }
 
 async function queryUtmSummaryFilterOptions(conn, start, end, filters = {}) {
-  const [rows, channelRows, discountRows, cityRows, productTypeRows] = await Promise.all([
+  const [rows, channelRows, discountRows, cityRows, productTypeRows, landingRows] =await Promise.all([
     hasValue(filters.product_id)
       ? (() => {
           const replacements = [start, end];
@@ -1055,6 +1080,26 @@ async function queryUtmSummaryFilterOptions(conn, start, end, filters = {}) {
         replacements: [start, end],
       },
     ),
+    // landing_page_daily is created by aws-pipeline-ec2. Until it exists or has
+    // rows the list is empty, which hides the options (selecting one would have
+    // no data to filter on anyway).
+    conn
+      .query(
+        `
+        SELECT DISTINCT landing_page_type
+        FROM landing_page_daily
+        WHERE date >= ? AND date <= ?
+          AND landing_page_type IS NOT NULL
+          AND landing_page_type <> ''
+          AND landing_page_type <> 'Unknown'
+        ORDER BY landing_page_type
+      `,
+        {
+          type: QueryTypes.SELECT,
+          replacements: [start, end],
+        },
+      )
+      .catch(() => []),
   ]);
 
   const baseFilterOptions = buildSummaryFilterOptions(rows);
@@ -1066,6 +1111,9 @@ async function queryUtmSummaryFilterOptions(conn, start, end, filters = {}) {
     discount_codes: discountRows.map((row) => row.discount_code).filter(Boolean),
     city: cityRows.map((row) => row.city).filter(Boolean),
     product_types: productTypeRows.map((row) => row.product_type).filter(Boolean),
+    landing_page_types: landingRows
+      .map((row) => row.landing_page_type)
+      .filter(Boolean),
   };
 }
 

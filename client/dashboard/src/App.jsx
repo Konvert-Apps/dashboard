@@ -188,6 +188,7 @@ import {
   setDiscountCode,
   setCity,
   setProductType,
+  setLandingPage,
 } from "./state/slices/filterSlice.js";
 import {
   CI_TREND_METRICS,
@@ -278,6 +279,7 @@ export default function App() {
     deviceType,
     city,
     productType,
+    landingPage,
   } = useAppSelector((state) => state.filters);
   const productTableStart = useAppSelector(
     (state) => state.productConversion?.start,
@@ -1026,10 +1028,18 @@ export default function App() {
     [city],
   );
   const hasActiveDiscountFilter = !!discountCode;
-  const hasActiveProductTypeFilter = useMemo(
+  const hasActiveProductTypeOnlyFilter = useMemo(
     () => Array.isArray(productType) && productType.length > 0,
     [productType],
   );
+  const hasActiveLandingPageFilter = useMemo(
+    () => Array.isArray(landingPage) && landingPage.length > 0,
+    [landingPage],
+  );
+  // Product type and landing page are both served by daily-only aggregates,
+  // so they gate the same widgets; they exclude each other.
+  const hasActiveProductTypeFilter =
+    hasActiveProductTypeOnlyFilter || hasActiveLandingPageFilter;
   // Channel / Device Type / City / Discount Code / Product Type are mutually
   // exclusive with every other filter (including each other) — applying any
   // one of them locks out Product, UTM, and the remaining four of this group.
@@ -1072,6 +1082,15 @@ export default function App() {
     hasActiveDeviceTypeFilter ||
     hasActiveCityFilter ||
     hasActiveDiscountFilter ||
+    hasActiveLandingPageFilter ||
+    hasActiveProductFilter ||
+    hasActiveUtmFilter;
+  const landingPageDisabled =
+    hasActiveSalesChannelFilter ||
+    hasActiveDeviceTypeFilter ||
+    hasActiveCityFilter ||
+    hasActiveDiscountFilter ||
+    hasActiveProductTypeOnlyFilter ||
     hasActiveProductFilter ||
     hasActiveUtmFilter;
   const productFilterDisabled =
@@ -1112,6 +1131,7 @@ export default function App() {
     if (deviceType && deviceType.length > 0) base.device_type = deviceType;
     if (city && city.length > 0) base.city = city;
     if (productType && productType.length > 0) base.product_type = productType;
+    if (landingPage && landingPage.length > 0) base.landing_page_type = landingPage;
 
     if (isAuthor) {
       base.refreshKey = authorRefreshKey;
@@ -1149,6 +1169,7 @@ export default function App() {
     deviceType,
     city,
     productType,
+    landingPage,
     hasActiveProductFilter,
     canSyncProductUtmFilters,
   ]);
@@ -1730,6 +1751,14 @@ export default function App() {
     [dispatch],
   );
 
+  const handleLandingPageChange = useCallback(
+    (val) => {
+      dispatch(setLandingPage(val));
+      dispatch(setDiscountCode(""));
+    },
+    [dispatch],
+  );
+
   const handleDiscountCodeChange = useCallback(
     (val) => {
       const next = val || "";
@@ -1741,6 +1770,7 @@ export default function App() {
         dispatch(setDeviceType([]));
         dispatch(setCity([]));
         dispatch(setProductType([]));
+        dispatch(setLandingPage([]));
       }
     },
     [dispatch],
@@ -2757,6 +2787,9 @@ export default function App() {
                         productType={productType}
                         onProductTypeChange={handleProductTypeChange}
                         productTypeDisabled={productTypeDisabled}
+                        landingPage={landingPage}
+                        onLandingPageChange={handleLandingPageChange}
+                        landingPageDisabled={landingPageDisabled}
                         allowedFilters={{
                           product: hasPermission("product_filter"),
                           utm: hasPermission("utm_filter"),
@@ -2765,6 +2798,7 @@ export default function App() {
                           city: hasPermission("city_filter"),
                           discount: hasPermission("discount_filter"),
                           productType: hasPermission("product_type_filter"),
+                          landingPage: hasPermission("product_type_filter"),
                         }}
                         utmOptions={utmOptions}
                         dataRestrictionConfig={dataRestrictionConfig}
@@ -2918,6 +2952,10 @@ export default function App() {
                   onDivisionProductTypeChange={handleProductTypeChange}
                   divisionProductTypeDisabled={productTypeDisabled}
                   showDivisionProductType={hasPermission("product_type_filter")}
+                  divisionLandingPage={landingPage}
+                  onDivisionLandingPageChange={handleLandingPageChange}
+                  divisionLandingPageDisabled={landingPageDisabled}
+                  showDivisionLandingPage={hasPermission("product_type_filter")}
                   utmOptions={utmOptions}
                   dateRange={normalizedRange}
                   dataRestrictionConfig={dataRestrictionConfig}

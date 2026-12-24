@@ -5,12 +5,11 @@ export default function KpiRow({ summary, names, asOf }) {
   const cheapest = summary.cheapest;
   return (
     <div className="dz-panel mh-kpis">
-      <MetricGrid columns={5} ariaLabel="Summary">
-        <MetricCell label="Products tracked" value={summary.tracked} hint={`${summary.withPrice} with a price in range`} />
+      <MetricGrid columns={4} ariaLabel="Summary">
         <MetricCell
-          label="Listing coverage"
-          value={summary.coverage === null ? DASH : `${summary.coverage}%`}
-          hint={`${summary.pairs} of ${summary.possible} possible listings`}
+          label="Products tracked"
+          value={summary.tracked}
+          hint={summary.coverage === null ? `${summary.withPrice} with a price in range` : `${summary.coverage}% of possible listings found`}
         />
         <MetricCell
           label="Median gap vs our site"

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  band, cheapest, gapRows, gapText, kpis, latestPoints, latestSentence, outOfStockSpans, rangeParams, stats, toCsv,
+  band, gapBoth, gapText, kpis, outOfStockSpans, productOptions, rangeParams, stats,
 } from "./marketplaceFormat.js";
 
 const ok = (price, pct) => ({ state: "ok", price, gap: { pct, abs: price - 1000 } });
@@ -37,21 +37,6 @@ test("kpis follow the selected marketplaces", () => {
   );
   const amazon = kpis(rows, ["AMAZON"]);
   assert.deepEqual([amazon.tracked, amazon.deepBelow, amazon.medianGap], [2, 0, 2]);
-  assert.deepEqual(cheapest(rows[0], ["AMAZON", "MYNTRA"]), { code: "MYNTRA", price: 800 });
-  assert.equal(cheapest(rows[2], ["AMAZON"]), null);
-});
-
-test("chart rows keep gaps and the latest sentence skips empty days", () => {
-  const value = (n, pct) => ({ n, median: { pct, abs: pct * 10 }, average: { pct, abs: pct * 10 } });
-  const series = [
-    { date: "2026-11-27", listed: { AMAZON: value(2, 1), MYNTRA: value(1, -10) } },
-    { date: "2026-11-28", listed: { AMAZON: value(0, null), MYNTRA: value(3, -9) } },
-  ];
-  const options = { basis: "listed", stat: "median", unit: "pct" };
-  assert.deepEqual(gapRows(series, ["AMAZON"], options).map((r) => r.AMAZON), [1, null]);
-  const points = latestPoints(series, ["AMAZON", "MYNTRA"], options);
-  assert.deepEqual(points.map((p) => [p.value, p.n, p.date]), [[1, 2, "2026-11-27"], [-9, 3, "2026-11-28"]]);
-  assert.equal(latestSentence(points, { AMAZON: "Amazon", MYNTRA: "Myntra" }, "pct"), "Latest: Myntra 9% below, Amazon at par.");
 });
 
 test("stats and out-of-stock spans", () => {
@@ -63,10 +48,15 @@ test("stats and out-of-stock spans", () => {
   assert.equal(spans[0][1] - spans[0][0], 2 * 24 * 60 * 60 * 1000);
 });
 
-test("csv cannot smuggle a formula, negative numbers stay numbers", () => {
-  const rows = [{ ...row(1, { AMAZON: ok(800, -20) }), product: '=HYPERLINK("x","y")' }];
-  const [header, line] = toCsv(rows, [{ code: "AMAZON", name: "Amazon" }]).split("\n");
-  assert.equal(header, "Product,Size,Our price,MRP,Amazon price,Amazon gap %,Order rank");
-  assert.ok(line.startsWith('"\'=HYPERLINK'));
-  assert.ok(line.includes(",800,-20,1"));
+test("gap with both percent and rupees, and one dropdown entry per size", () => {
+  assert.equal(gapBoth({ pct: -12.4, abs: -189 }), "▼ 12% (₹189)");
+  assert.equal(gapBoth({ pct: 0.5, abs: 5 }), "at par");
+  assert.equal(gapBoth({ pct: null, abs: null }), "–");
+  const options = productOptions([
+    { variantId: 1, product: "Oud", sizes: [{ variantId: 1, label: "50ML" }, { variantId: 2, label: "100ML" }] },
+    { variantId: 3, product: "Blu", sizes: [{ variantId: 3, label: "90ML" }] },
+  ]);
+  assert.deepEqual(options, [
+    { variantId: 1, label: "Oud · 50ML" }, { variantId: 2, label: "Oud · 100ML" }, { variantId: 3, label: "Blu" },
+  ]);
 });

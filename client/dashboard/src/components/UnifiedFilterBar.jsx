@@ -140,6 +140,9 @@ export default function UnifiedFilterBar({
   productType,
   onProductTypeChange,
   productTypeDisabled = false,
+  landingPage,
+  onLandingPageChange,
+  landingPageDisabled = false,
   allowedFilters = {
     product: true,
     utm: true,
@@ -148,6 +151,7 @@ export default function UnifiedFilterBar({
     city: true,
     discount: true,
     productType: true,
+    landingPage: true,
   },
   utmOptions = {}, // Add prop
   dataRestrictionConfig = DEFAULT_DATA_RESTRICTION_CONFIG,
@@ -297,6 +301,7 @@ export default function UnifiedFilterBar({
     ...(Array.isArray(city) ? city : [city]),
     discountCode,
     ...(Array.isArray(productType) ? productType : []),
+    ...(Array.isArray(landingPage) ? landingPage : []),
     ...(Array.isArray(productValue) ? productValue : [productValue])?.map(
       (p) => p?.id,
     ),
@@ -474,11 +479,13 @@ export default function UnifiedFilterBar({
       allowedFilters.city ||
       allowedFilters.discount ||
       allowedFilters.productType ||
+      allowedFilters.landingPage ||
       allowedFilters.product);
   const hasChannelValue = Array.isArray(salesChannel) && salesChannel.length > 0;
   const hasDeviceTypeValue = Array.isArray(deviceType) && deviceType.length > 0;
   const hasCityValue = Array.isArray(city) && city.length > 0;
   const hasProductTypeValue = Array.isArray(productType) && productType.length > 0;
+  const hasLandingPageValue = Array.isArray(landingPage) && landingPage.length > 0;
   const exclusiveGroupReason = hasChannelValue
     ? "Channel"
     : hasDeviceTypeValue
@@ -487,7 +494,9 @@ export default function UnifiedFilterBar({
         ? "City"
         : hasProductTypeValue
           ? "Product Type"
-          : "";
+          : hasLandingPageValue
+            ? "Landing Page"
+            : "";
   const disabledUtmTooltip = exclusiveGroupReason
     ? `Clear ${exclusiveGroupReason} filter to use UTM filters`
     : discountCode
@@ -510,6 +519,7 @@ export default function UnifiedFilterBar({
   const disabledCityTooltip = "Clear other active filters to use City";
   const disabledDiscountTooltip = "Clear other active filters to use Discount Code";
   const disabledProductTypeTooltip = "Clear other active filters to use Product Type";
+  const disabledLandingPageTooltip = "Clear other active filters to use Landing Page";
 
 
   return (
@@ -1993,6 +2003,119 @@ export default function UnifiedFilterBar({
             </Tooltip>
           )}
 
+          {/* LANDING PAGE Section */}
+          {allowedFilters.landingPage && (
+            <Tooltip title={landingPageDisabled ? disabledLandingPageTooltip : ""}>
+              <span>
+                <Accordion
+                  disabled={landingPageDisabled}
+                  expanded={expandedAccordion === "landingPage"}
+                  onChange={handleAccordionChange("landingPage")}
+                  disableGutters
+                  elevation={0}
+                  sx={{
+                    bgcolor: "transparent",
+                    "&:before": { display: "none" },
+                    "&.Mui-disabled": { bgcolor: "transparent" },
+                    borderBottom:
+                      expandedAccordion === "landingPage" ? "1px solid" : "none",
+                    borderColor: isDark
+                      ? "rgba(255,255,255,0.1)"
+                      : "rgba(0,0,0,0.05)",
+                  }}
+                >
+                  <AccordionSummary
+                    expandIcon={<ExpandMoreIcon sx={{ fontSize: 18 }} />}
+                    sx={{
+                      px: 2,
+                      minHeight: 44,
+                      "& .MuiAccordionSummary-content": { my: 1 },
+                      "&.Mui-disabled": { opacity: 0.5 },
+                    }}
+                  >
+                    <Typography
+                      sx={{
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        color: "text.secondary",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px",
+                      }}
+                    >
+                      Landing Page
+                    </Typography>
+                  </AccordionSummary>
+                  <AccordionDetails
+                    sx={{
+                      px: 0,
+                      pb: 1,
+                      pt: 0,
+                      ...(landingPageDisabled
+                        ? { pointerEvents: "none", opacity: 0.5 }
+                        : {}),
+                    }}
+                  >
+                    <List dense sx={{ py: 0 }}>
+                      {(utmOptions?.landing_page_types || []).map((type) => {
+                        const selectedTypes = Array.isArray(landingPage)
+                          ? landingPage
+                          : landingPage
+                            ? [landingPage]
+                            : [];
+                        const isSelected = selectedTypes.includes(type);
+                        return (
+                          <ListItemButton
+                            key={type}
+                            dense
+                            onClick={() => {
+                              const next = isSelected
+                                ? selectedTypes.filter((t) => t !== type)
+                                : [...selectedTypes, type];
+                              onLandingPageChange?.(next);
+                            }}
+                            sx={{
+                              px: 2,
+                              py: 0.5,
+                              "&:hover": {
+                                bgcolor: isDark
+                                  ? "rgba(255,255,255,0.05)"
+                                  : "rgba(0,0,0,0.03)",
+                              },
+                            }}
+                          >
+                            <Checkbox
+                              edge="start"
+                              checked={isSelected}
+                              tabIndex={-1}
+                              disableRipple
+                              size="small"
+                              sx={{ py: 0 }}
+                            />
+                            <ListItemText
+                              primary={type}
+                              primaryTypographyProps={{
+                                fontSize: "0.85rem",
+                                fontWeight: isSelected ? 600 : 400,
+                              }}
+                            />
+                          </ListItemButton>
+                        );
+                      })}
+                      {(!utmOptions?.landing_page_types ||
+                        utmOptions.landing_page_types.length === 0) && (
+                        <Box sx={{ p: 2, textAlign: "center" }}>
+                          <Typography variant="caption" color="text.secondary">
+                            No landing page data yet
+                          </Typography>
+                        </Box>
+                      )}
+                    </List>
+                  </AccordionDetails>
+                </Accordion>
+              </span>
+            </Tooltip>
+          )}
+
           {/* PRODUCT Section */}
           {allowedFilters.product && (
             <Tooltip title={productDisabled ? disabledProductTooltip : ""}>
@@ -2186,6 +2309,7 @@ export default function UnifiedFilterBar({
               onProductChange(null);
               onDiscountCodeChange?.("");
               onProductTypeChange?.([]);
+              onLandingPageChange?.([]);
               handleFilterClose();
             }}
             sx={{
