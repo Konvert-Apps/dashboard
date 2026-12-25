@@ -146,7 +146,7 @@ const pipelineCredsSchema = new mongoose.Schema(
     client_secret: { type: String, select: false, validate: isEncryptedAppCredential },
     is_active: {
       type: Boolean,
-      default: false,
+      default: true,
     },
   },
   {
