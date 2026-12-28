@@ -29,7 +29,7 @@ const check = (listingId, variantId, code, at, price, extra = {}) => ({
   brand_mrp: "1500.00", ...extra,
 });
 
-const overview = (listings, snapshots, units = []) => buildOverview({ listings, snapshots, units, names: NAMES, spec: SPEC });
+const overview = (listings, snapshots, units = []) => buildOverview({ listings, snapshots, units, names: NAMES, spec: SPEC, now: NOW });
 
 describe("request", () => {
   test("defaults to the last 90 days ending today in the brand's timezone", () => {
@@ -134,6 +134,59 @@ describe("overview", () => {
   test("only https links are returned", () => {
     const out = overview([listing(1, 1, "AMAZON", { canonical_url: "javascript:alert(1)" })], []);
     expect(out.products[0].cells.AMAZON).toEqual({ state: "unread", url: null });
+  });
+});
+
+describe("overview freshness and price movement", () => {
+  test("each marketplace says when it was last read and how many days ago", () => {
+    const out = overview(
+      [listing(1, 1, "AMAZON"), listing(2, 1, "FLIPKART")],
+      [
+        check(1, 1, "AMAZON", "2026-11-27 03:00:00", 950), // 27 Nov in India, "today" is 28 Nov
+        check(2, 1, "FLIPKART", "2026-11-24 03:00:00", 900),
+      ],
+    );
+    const by = Object.fromEntries(out.marketplaces.map((m) => [m.code, m]));
+    expect(by.AMAZON).toMatchObject({ name: "Amazon", stalenessDays: 1, lastCheckedAt: "2026-11-27T03:00:00.000Z" });
+    expect(by.FLIPKART.stalenessDays).toBe(4);
+  });
+
+  test("a cell carries the price of the previous reading, only when both were in stock", () => {
+    const out = overview([listing(1, 1, "AMAZON"), listing(2, 2, "AMAZON")], [
+      check(1, 1, "AMAZON", "2026-11-25 03:00:00", 1000),
+      check(1, 1, "AMAZON", "2026-11-27 03:00:00", 950),
+      check(2, 2, "AMAZON", "2026-11-25 03:00:00", 1000),
+      check(2, 2, "AMAZON", "2026-11-27 03:00:00", null, { status: "OUT_OF_STOCK", availability: "OUT_OF_STOCK" }),
+    ]);
+    const cell = (variantId) => out.products.find((p) => p.variantId === variantId).cells.AMAZON;
+    expect(cell(1)).toMatchObject({ price: 950, priorPrice: 1000, priorDay: "2026-11-25" });
+    expect(cell(2)).toMatchObject({ state: "oos", priorPrice: null, priorDay: null });
+  });
+
+  test("each cell also carries where it stood 30 days before the latest check", () => {
+    const wide = { ...SPEC, start: "2026-09-01" };
+    const out = buildOverview({
+      listings: [listing(1, 1, "AMAZON"), listing(2, 2, "AMAZON"), listing(3, 3, "AMAZON")],
+      snapshots: [
+        check(1, 1, "AMAZON", "2026-10-20 03:00:00", 900), // latest reading on or before 28 Oct
+        check(1, 1, "AMAZON", "2026-11-05 03:00:00", 950), // after the cut-off: not used
+        check(1, 1, "AMAZON", "2026-11-27 03:00:00", 980),
+        check(2, 2, "AMAZON", "2026-10-20 03:00:00", null, { status: "OUT_OF_STOCK", availability: "OUT_OF_STOCK" }),
+        check(2, 2, "AMAZON", "2026-11-27 03:00:00", 1000),
+        check(3, 3, "AMAZON", "2026-11-27 03:00:00", 1000), // nothing that old
+      ],
+      units: [], names: NAMES, spec: wide, now: NOW,
+    });
+    const cell = (variantId) => out.products.find((p) => p.variantId === variantId).cells.AMAZON;
+    expect(out.thenDay).toBe("2026-10-28");
+    expect(cell(1).then).toEqual({ state: "ok", pct: -10 });
+    expect(cell(2).then).toEqual({ state: "oos", pct: null });
+    expect(cell(3).then).toBeNull();
+  });
+
+  test("a first reading has no previous price", () => {
+    const out = overview([listing(1, 1, "AMAZON")], [check(1, 1, "AMAZON", "2026-11-27 03:00:00", 950)]);
+    expect(out.products[0].cells.AMAZON).toMatchObject({ priorPrice: null, priorDay: null });
   });
 });
 

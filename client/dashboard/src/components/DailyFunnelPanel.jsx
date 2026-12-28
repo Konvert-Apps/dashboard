@@ -651,7 +651,8 @@ export function FunnelSingleDatePicker({ date, onApply, compact = false }) {
   );
 }
 
-export function FunnelRangeOrDatePicker({ startDate, endDate, onApply, compact = false, maxDays = null }) {
+// `presets` (optional): [{ label, getValue: () => [startDayjs, endDayjs] }] shown as a list left of the calendar.
+export function FunnelRangeOrDatePicker({ startDate, endDate, onApply, compact = false, maxDays = null, presets = null }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [month, setMonth] = useState(dayjs(startDate || dayjs()).month());
   const [year, setYear] = useState(dayjs(startDate || dayjs()).year());
@@ -667,6 +668,18 @@ export function FunnelRangeOrDatePicker({ startDate, endDate, onApply, compact =
     setMonth(nextMonth);
     setYear(nextYear);
   }, []);
+
+  const applyPreset = (preset) => {
+    const [s, e] = preset.getValue();
+    setMonth(s.month());
+    setYear(s.year());
+    onApply(s.format("YYYY-MM-DD"), e.format("YYYY-MM-DD"));
+    handleClose();
+  };
+  const activePreset = presets?.find((preset) => {
+    const [s, e] = preset.getValue();
+    return startDate && endDate && s.isSame(dayjs(startDate), "day") && e.isSame(dayjs(endDate), "day");
+  });
 
   const selected = useMemo(() => {
     const s = startDate ? dayjs(startDate) : dayjs();
@@ -740,6 +753,16 @@ export function FunnelRangeOrDatePicker({ startDate, endDate, onApply, compact =
           },
         }}
       >
+        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" } }}>
+          {presets?.length ? (
+            <List aria-label="Quick ranges" sx={{ minWidth: 140, bgcolor: "transparent", py: 0, borderRight: "1px solid", borderColor: isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0,0,0,0.1)" }}>
+              {presets.map((preset) => (
+                <ListItemButton key={preset.label} dense selected={activePreset === preset} onClick={() => applyPreset(preset)}>
+                  <ListItemText primary={preset.label} primaryTypographyProps={{ variant: "body2" }} />
+                </ListItemButton>
+              ))}
+            </List>
+          ) : null}
         <Box
           sx={{
             p: 2,
@@ -798,6 +821,7 @@ export function FunnelRangeOrDatePicker({ startDate, endDate, onApply, compact =
               Pick a day or a range of up to {maxDays} days
             </Typography>
           ) : null}
+        </Box>
         </Box>
       </Popover>
     </>

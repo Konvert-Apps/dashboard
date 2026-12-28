@@ -151,14 +151,30 @@ function daysBetween(first, last) {
 
 const latestOf = (byDay) => (byDay && byDay.size ? byDay.get([...byDay.keys()].sort().pop()) : null);
 
-function cellFor({ listings, byDay, latestDay }) {
+// The state of a listing as it stood on `thenDay` (its latest reading on or before that day), for "vs 30 days ago".
+function stateOn(byDay, thenDay) {
+  if (!thenDay || !byDay) return null;
+  const day = [...byDay.keys()].filter((d) => d <= thenDay).sort().pop();
+  const value = day ? byDay.get(day) : null;
+  if (!value) return null;
+  return value.oos ? { state: "oos", pct: null } : { state: "ok", pct: gap(value.price, value.ours).pct };
+}
+
+function cellFor({ listings, byDay, latestDay, thenDay = null }) {
   if (!listings.length) return { state: "unlisted" };
   const value = latestOf(byDay);
   const url = listings.find((l) => l.listing_id === value?.listingId)?.url || listings[0].url;
   if (!value) return { state: "unread", url };
   const listed = value.oos ? { pct: null, abs: null } : gap(value.price, value.ours);
   const best = value.oos ? { pct: null, abs: null } : gap(value.best, value.ours);
+  // The price read on the previous day that had one, so a reader can see that it moved.
+  const days = [...byDay.keys()].sort();
+  const before = days.length > 1 ? byDay.get(days[days.length - 2]) : null;
+  const prior = !value.oos && before && !before.oos ? before.price : null;
   return {
+    then: stateOn(byDay, thenDay),
+    priorPrice: prior,
+    priorDay: prior === null ? null : before.day,
     state: value.oos ? "oos" : "ok",
     price: value.price,
     best: value.best,
@@ -210,8 +226,25 @@ function groupListings(rows) {
   return { allowed, variants };
 }
 
-const marketplaceList = (codes, names) =>
-  ORDER.filter((code) => codes.has(code)).map((code) => ({ code, name: names.get(code) || code }));
+const marketplaceList = (codes, names, freshness = new Map()) =>
+  ORDER.filter((code) => codes.has(code)).map((code) => ({ code, name: names.get(code) || code, ...(freshness.get(code) || {}) }));
+
+// Per marketplace: when a price was last read in the range, and how many days ago that is (in the brand's timezone).
+function freshnessOf(values, { today, toDay }) {
+  const latest = new Map(); // code -> latest observed value
+  for (const [key, byDay] of values) {
+    const code = key.slice(key.indexOf("|") + 1);
+    for (const value of byDay.values()) {
+      if (!latest.has(code) || value.at > latest.get(code).at) latest.set(code, value);
+    }
+  }
+  const out = new Map();
+  for (const [code, value] of latest) {
+    const gone = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${toDay(value.at)}T00:00:00Z`)) / 86400000);
+    out.set(code, { lastCheckedAt: value.at.toISOString(), stalenessDays: Math.max(0, gone) });
+  }
+  return out;
+}
 
 // The size shown for a product: the listed one that sold most, then the one on most marketplaces.
 function mainVariants(variants, unitsByVariant) {
@@ -234,13 +267,14 @@ const currentMrp = (v) => {
   return compare !== null && price !== null && compare > price ? compare : price;
 };
 
-function buildOverview({ listings, snapshots, units, names, spec }) {
+function buildOverview({ listings, snapshots, units, names, spec, now = new Date() }) {
   const { allowed, variants } = groupListings(listings);
   const toDay = dayFormatter(spec.timezone);
   const daily = dailyValues(snapshots, { toDay, start: spec.start, end: spec.end, allowedListings: allowed });
   const { ranks, unitsByVariant } = rankProducts(units);
   const products = mainVariants(variants, unitsByVariant);
   const codes = new Set(products.flatMap(({ main }) => [...main.markets.keys()]));
+  const thenDay = daily.latestDay ? shiftDays(daily.latestDay, -30) : null;
 
   const rows = products.map(({ main, all }) => {
     const cells = {};
@@ -249,6 +283,7 @@ function buildOverview({ listings, snapshots, units, names, spec }) {
         listings: main.markets.get(code) || [],
         byDay: daily.values.get(`${main.variant_id}|${code}`),
         latestDay: daily.latestDay,
+        thenDay,
       });
     }
     return {
@@ -283,11 +318,12 @@ function buildOverview({ listings, snapshots, units, names, spec }) {
   });
 
   return {
-    marketplaces: marketplaceList(codes, names),
+    marketplaces: marketplaceList(codes, names, freshnessOf(daily.values, { today: getTodayInTimezone(spec.timezone, now), toDay })),
     products: rows.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.product.localeCompare(b.product)),
     series,
     asOf: daily.latestDay,
     firstDay: daily.firstDay,
+    thenDay,
   };
 }
 

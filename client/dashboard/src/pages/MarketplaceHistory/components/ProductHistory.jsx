@@ -1,37 +1,24 @@
-import { useEffect, useState } from "react";
-import { CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { FormControlLabel, Switch } from "@mui/material";
-import dayjs from "dayjs";
-import { DataTable, MetricCell, MetricGrid, Panel } from "../../../components/datum/index.js";
+import { useEffect, useMemo, useState } from "react";
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Autocomplete, TextField } from "@mui/material";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import { DataTable, Panel, Segmented } from "../../../components/datum/index.js";
 import { getMarketplaceProduct } from "../../../lib/api.js";
 import {
-  DASH, band, colorOf, dayTime, gapBoth, money, outOfStockSpans, shortDay, stats, timeDay,
+  DASH, RANGES, checkedText, colorOf, dayTime, historyRows, lowestByMarketplace, money, ourPriceStats, priceChanges,
+  rangeParams, shortDay, signedPct, timeDay,
 } from "../marketplaceFormat.js";
 import { Dot } from "./Dot.jsx";
+import { GapPill } from "./PriceCell.jsx";
 
 const HALF_DAY = 12 * 60 * 60 * 1000;
 const OURS = "var(--dz-text)";
 const tick = { fontSize: 11, fill: "var(--dz-muted)" };
+const PRESETS = RANGES.filter((r) => r.value !== "all");
+const SPAN = { "1M": "last month", "3M": "last 3 months", "6M": "last 6 months" };
+const MODES = [{ value: "price", label: "Price ₹" }, { value: "gap", label: "Gap %" }];
+const TABS = [{ value: "today", label: "Today" }, { value: "days", label: "Day by day" }];
 const STOCK = { in: "In stock", out: "Out of stock", unknown: "Not stated" };
-const lastChecked = (value) => (value ? dayjs(value).format("D MMM, HH:mm") : DASH);
-
-function Tip({ active, payload, label, names }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="mh-tip">
-      <strong>{shortDay(timeDay(label))}</strong>
-      {payload.filter((p) => p.value !== null).map((p) => {
-        const [code, best] = String(p.dataKey).split("_");
-        return (
-          <div key={p.dataKey}>
-            <span>{code === "ours" ? "Our site" : names[code]}{best ? " (best)" : ""}</span>
-            <span>{money(p.value)}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 // The answer is kept with the request it belongs to, so a slower earlier product or range is never shown.
 function useProductHistory(brandKey, variantId, params, pincode) {
@@ -47,153 +34,197 @@ function useProductHistory(brandKey, variantId, params, pincode) {
     });
     return () => controller.abort();
   }, [key, variantId]);
-  return state.key === key ? { ...state, loading: false } : { data: null, error: false, loading: true };
+  return state.key === key ? { ...state, loading: false } : { data: null, error: false, loading: Boolean(variantId) };
 }
 
-// `marketplace` is "all" or one marketplace code.
-export default function ProductHistory({ brandKey, variantId, label, params, marketplace, pincode }) {
-  const [showBest, setShowBest] = useState(false);
+function Tip({ active, payload, label, names, mode }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="mh-tip">
+      <strong>{shortDay(timeDay(label))}</strong>
+      {payload.filter((p) => p.value !== null && p.value !== undefined).map((p) => (
+        <div key={p.dataKey}>
+          <span>{p.dataKey === "ours" ? "Our site" : names[p.dataKey]}</span>
+          <span>{mode === "price" ? money(p.value) : signedPct(p.value)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Stat({ label, value, hint }) {
+  return (
+    <div className="mh-stat">
+      <span className="mh-kpi-label">{label}</span>
+      <span className="mh-stat-value">{value}</span>
+      <span className="mh-kpi-sub">{hint}</span>
+    </div>
+  );
+}
+
+// Price history of the selected product: our price against each marketplace, plus today's table and a day-by-day table.
+export default function ProductHistory({ brandKey, variantId, row, options, onSelect, marketplace, pincode }) {
+  const [preset, setPreset] = useState("3M");
+  const [mode, setMode] = useState("price");
+  const [tab, setTab] = useState("today");
+  const [hidden, setHidden] = useState(() => new Set());
+  const params = useMemo(() => rangeParams(preset, null), [preset]);
   const { data, loading, error } = useProductHistory(brandKey, variantId, params, pincode);
 
   const listed = data?.marketplaces || [];
   const names = Object.fromEntries(listed.map((m) => [m.code, m.name]));
   const codes = marketplace === "all" ? listed.map((m) => m.code) : listed.filter((m) => m.code === marketplace).map((m) => m.code);
-  const notListed = Boolean(data) && marketplace !== "all" && !codes.length;
-  const series = data?.series || [];
-  const rows = series.map((point) => {
-    const row = { time: dayTime(point.date), ours: point.ours };
-    for (const code of codes) {
-      row[code] = point.marketplaces[code]?.price ?? null;
-      row[`${code}_best`] = point.marketplaces[code]?.best ?? null;
-    }
-    return row;
+  const series = useMemo(() => data?.series || [], [data]);
+  const ready = data && data.available !== false;
+  const rows = useMemo(() => historyRows(series, codes, mode), [series, codes.join("|"), mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changes = useMemo(() => priceChanges(series), [series]);
+  const ours = useMemo(() => ourPriceStats(series), [series]);
+  const lowest = useMemo(() => lowestByMarketplace(series, codes), [series, codes.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const current = (data?.current || []).filter((r) => codes.includes(r.code));
+  const cheapest = current.filter((r) => r.state === "ok" && r.price != null).sort((a, b) => a.price - b.price)[0];
+  const toggle = (key) => setHidden((now) => {
+    const next = new Set(now);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
   });
-  // Stats follow the chosen marketplace; with "All" they describe our own price.
-  const source = codes.length === 1 ? codes[0] : "ours";
-  const sourceName = source === "ours" ? "Our site" : names[source];
-  const summary = stats(series.map((p) => (source === "ours" ? p.ours : p.marketplaces[source]?.price)));
+  const selected = options.find((o) => o.variantId === variantId) || null;
   const dots = rows.length <= 21;
 
-  const currentRows = data
-    ? [{ code: "ours", price: data.ourPrice, best: data.ourPrice }, ...data.current.filter((r) => codes.includes(r.code))]
-    : [];
-  const columns = [
-    {
-      key: "code",
-      header: "Marketplace",
-      render: (r) => <><Dot code={r.code} color={r.code === "ours" ? OURS : undefined} /> {r.code === "ours" ? "Our site" : names[r.code]}</>,
-    },
-    { key: "price", header: "Current price", align: "right", render: (r) => (r.state === "unread" ? "not read" : money(r.price)) },
-    { key: "best", header: "Best price", align: "right", render: (r) => (r.best === null || r.best === undefined ? <span className="mh-muted">not available</span> : money(r.best)) },
-    {
-      key: "delta",
-      header: "Delta vs ours",
-      align: "right",
-      render: (r) => {
-        if (r.code === "ours") return <span className="mh-muted">baseline</span>;
-        if (r.state !== "ok") return DASH;
-        return (
-          <>
-            <span className={`mh-gap is-${band(r.gap.pct)}`}>{gapBoth(r.gap)}</span>
-            {r.bestGap?.pct !== null && r.bestGap?.pct !== undefined ? <span className="mh-muted"> best {gapBoth(r.bestGap)}</span> : null}
-          </>
-        );
-      },
-    },
-    { key: "stock", header: "Stock", render: (r) => (r.code === "ours" ? DASH : STOCK[r.stock] || DASH) },
-    {
-      key: "checked",
-      header: "Last checked",
-      align: "right",
-      render: (r) => (r.code === "ours" ? <span className="mh-muted">catalog price</span> : lastChecked(r.checkedAt)),
-    },
-    {
-      key: "url",
-      header: "Listing",
-      align: "right",
-      render: (r) => (r.url ? <a className="mh-link" href={r.url} target="_blank" rel="noopener noreferrer">Open</a> : DASH),
-    },
+  const todayColumns = [
+    { key: "mp", header: "Marketplace", render: (r) => <span className="mh-mpname"><Dot code={r.code} color={r.code === "ours" ? OURS : undefined} /> {r.code === "ours" ? "Our site" : names[r.code]}{r.url ? (
+      <a className="mh-open" href={r.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${names[r.code]} listing`}><OpenInNewIcon fontSize="inherit" /></a>
+    ) : null}</span> },
+    { key: "price", header: "Price", align: "right", render: (r) => (r.code === "ours" ? money(data.ourPrice) : r.state === "oos" ? <span className="mh-oos">Out of stock</span> : r.state === "ok" ? money(r.price) : <span className="mh-muted">Not checked</span>) },
+    { key: "low", header: `Lowest, ${preset}`, align: "right", render: (r) => money(r.code === "ours" ? ours?.lowest : lowest[r.code]) },
+    { key: "gap", header: "vs ours", align: "right", render: (r) => (r.code === "ours" ? <span className="mh-muted">baseline</span> : r.state === "ok" ? <GapPill pct={r.gap?.pct} /> : DASH) },
+    { key: "stock", header: "Stock", render: (r) => (r.code === "ours" ? "In stock" : STOCK[r.stock] || DASH) },
+    { key: "checked", header: "Checked", align: "right", render: (r) => (r.code === "ours" ? <span className="mh-muted">Live</span> : checkedText(r.checkedAt)) },
   ];
+  const todayRows = [{ code: "ours" }, ...current];
 
-  const empty = (text, role) => <div className="dz-tbl-empty" role={role}>{text}</div>;
-  const ready = data && data.available !== false;
+  const dayColumns = [
+    { key: "date", header: "Date", render: (r) => shortDay(r.date) },
+    { key: "ours", header: "Our site", align: "right", render: (r) => money(r.ours) },
+    ...codes.map((code) => ({
+      key: code,
+      header: names[code],
+      align: "right",
+      render: (r) => (r.oos[code] ? <span className="mh-oos">Out of stock</span> : money(r.price[code])),
+    })),
+  ];
+  const dayRows = [...series].reverse().slice(0, 60).map((point) => ({
+    date: point.date,
+    ours: point.ours,
+    price: Object.fromEntries(codes.map((code) => [code, point.marketplaces?.[code]?.price ?? null])),
+    oos: Object.fromEntries(codes.map((code) => [code, Boolean(point.marketplaces?.[code]?.oos)])),
+  }));
 
   return (
     <Panel
-      title="Price history"
-      subtitle={`${label || "Select a product"} · our website price against ${marketplace === "all" ? "each marketplace" : names[marketplace] || "the marketplace"}, in rupees.`}
-      flush
-      actions={(
-        <FormControlLabel
-          sx={{ m: 0, "& .MuiFormControlLabel-label": { fontSize: "0.8125rem" } }}
-          control={<Switch size="small" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} />}
-          label="Show best offers"
-        />
-      )}
+      title={<>Price history{row ? <> · {row.product} <span className="mh-title-size">{row.size}</span></> : null}</>}
+      subtitle={`Day by day. Our site price against each marketplace${row?.rank ? ` · order rank #${row.rank}` : ""}`}
     >
-      <div className="dz-pb">
-        {!variantId && empty("No product selected.")}
-        {variantId && loading && empty("Loading price history…", "status")}
-        {error && empty("Could not load this product's history.", "alert")}
-        {ready && notListed && <p className="mh-note" style={{ marginTop: 0 }}>This product is not listed on that marketplace. Only our price is shown.</p>}
-        {ready && (rows.length === 0 ? empty("No price checks in this range.") : (
-          <div className="mh-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
-                <defs>
-                  {codes.map((code) => (
-                    <pattern key={code} id={`mh-hatch-${code}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                      <line x1="0" y1="0" x2="0" y2="6" stroke={colorOf(code)} strokeWidth="2" />
-                    </pattern>
-                  ))}
-                </defs>
-                <CartesianGrid stroke="var(--dz-grid)" vertical={false} />
-                <XAxis dataKey="time" type="number" scale="time" domain={[`dataMin - ${HALF_DAY}`, `dataMax + ${HALF_DAY}`]}
-                  ticks={rows.length <= 8 ? rows.map((r) => r.time) : undefined}
-                  tickFormatter={(t) => shortDay(timeDay(t))} tick={tick} tickLine={false} />
-                <YAxis tickFormatter={(v) => money(v)} tick={tick} tickLine={false} axisLine={false} width={64}
-                  domain={[(min) => Math.floor((min * 0.95) / 10) * 10, (max) => Math.ceil((max * 1.05) / 10) * 10]} />
-                <Tooltip content={<Tip names={names} />} />
-                {codes.flatMap((code) => outOfStockSpans(series, code).map(([from, to]) => (
-                  <ReferenceArea key={`${code}-${from}`} x1={from} x2={to} fill={`url(#mh-hatch-${code})`} fillOpacity={0.35} />
-                )))}
-                <Line dataKey="ours" type="stepAfter" stroke={OURS} strokeWidth={3} isAnimationActive={false}
-                  dot={dots ? { r: 3, fill: OURS } : false} />
-                {codes.map((code) => (
-                  <Line key={code} dataKey={code} stroke={colorOf(code)} strokeWidth={2} isAnimationActive={false}
-                    dot={dots ? { r: 3, fill: colorOf(code) } : false} />
-                ))}
-                {showBest && codes.map((code) => (
-                  <Line key={`${code}_best`} dataKey={`${code}_best`} stroke={colorOf(code)} strokeWidth={1.5} strokeDasharray="5 4"
-                    isAnimationActive={false} dot={dots ? { r: 2, fill: colorOf(code) } : false} />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        ))}
-        {ready && rows.length > 0 && (summary ? (
-          <div className="mh-stats">
-            <MetricGrid columns={4} ariaLabel="Price statistics">
-              <MetricCell label="Highest" value={money(summary.highest)} hint={`${sourceName}, in this range`} />
-              <MetricCell label="Average" value={money(summary.average)} hint={`${sourceName}, in this range`} />
-              <MetricCell label="Lowest" value={money(summary.lowest)} hint={`${sourceName}, in this range`} />
-              <MetricCell
-                label="Latest vs average"
-                value={Math.abs(summary.versusAverage) < 0.05 ? "Same" : `${Math.abs(summary.versusAverage).toFixed(1)}% ${summary.versusAverage < 0 ? "below" : "above"}`}
-                hint={`latest ${money(summary.latest)} · average ${money(summary.average)}`}
+      <div className="dz-pb mh-history">
+        <div className="mh-history-controls">
+          <Autocomplete
+            size="small"
+            autoHighlight
+            disableClearable
+            options={options}
+            value={selected}
+            onChange={(_event, option) => onSelect(option.variantId)}
+            getOptionLabel={(option) => option.label}
+            isOptionEqualToValue={(a, b) => a.variantId === b.variantId}
+            noOptionsText="No matching product"
+            sx={{ width: 260, maxWidth: "100%", "& .MuiInputBase-root": { fontSize: "0.8125rem" } }}
+            renderInput={(inputParams) => <TextField {...inputParams} inputProps={{ ...inputParams.inputProps, "aria-label": "Product" }} />}
+          />
+          <Segmented ariaLabel="Show price or gap" options={MODES} value={mode} onChange={setMode} />
+          <Segmented ariaLabel="History range" options={PRESETS} value={preset} onChange={setPreset} />
+        </div>
+
+        {loading && <div className="dz-tbl-empty" role="status">Loading price history…</div>}
+        {error && <div className="dz-tbl-empty" role="alert">Could not load this product's history.</div>}
+        {!variantId && <div className="dz-tbl-empty">Select a product above.</div>}
+
+        {ready && (
+          <>
+            <div className="mh-stats4">
+              <Stat label="Our highest" value={money(ours?.highest)} hint={ours ? shortDay(ours.highestDay) : DASH} />
+              <Stat label="Our average" value={money(ours?.average)} hint={SPAN[preset]} />
+              <Stat label="Our lowest" value={money(ours?.lowest)} hint={ours ? `since ${shortDay(ours.lowestDay)}` : DASH} />
+              <Stat
+                label="Cheapest now"
+                value={cheapest ? money(cheapest.price) : DASH}
+                hint={cheapest ? `${names[cheapest.code]}${cheapest.gap?.pct != null && cheapest.gap.pct < -1 ? `, ${Math.abs(Math.round(cheapest.gap.pct))}% below us` : ", not below us"}` : "No prices yet"}
               />
-            </MetricGrid>
-          </div>
-        ) : <p className="mh-note">No prices for this choice in this range.</p>)}
+            </div>
+
+            {changes.length > 0 && (
+              <div className="mh-changes">
+                <span className="mh-muted">Our price changes:</span>
+                {changes.slice(-4).map((c) => (
+                  <span key={c.date} className="mh-change">{shortDay(c.date)} {c.to < c.from ? "▼" : "▲"} {money(c.from)} → {money(c.to)}</span>
+                ))}
+              </div>
+            )}
+
+            {rows.length === 0 ? <div className="dz-tbl-empty">No price checks in this range.</div> : (
+              <div className="mh-chart">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={rows} margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
+                    <CartesianGrid stroke="var(--dz-grid)" vertical={false} />
+                    <XAxis dataKey="time" type="number" scale="time" domain={[`dataMin - ${HALF_DAY}`, `dataMax + ${HALF_DAY}`]}
+                      ticks={rows.length <= 8 ? rows.map((r) => r.time) : undefined}
+                      tickFormatter={(t) => shortDay(timeDay(t))} tick={tick} tickLine={false} />
+                    {mode === "price" ? (
+                      <YAxis tickFormatter={(v) => money(v)} tick={tick} tickLine={false} axisLine={false} width={64}
+                        domain={[(min) => Math.floor((min * 0.97) / 10) * 10, (max) => Math.ceil((max * 1.03) / 10) * 10]} />
+                    ) : (
+                      <YAxis tickFormatter={(v) => (v === 0 ? "0%" : signedPct(v))} tick={tick} tickLine={false} axisLine={false} width={48}
+                        domain={[(min) => Math.min(-5, Math.floor(min - 1)), (max) => Math.max(5, Math.ceil(max + 1))]} />
+                    )}
+                    {mode === "gap" && <ReferenceLine y={0} stroke="var(--dz-muted)" strokeDasharray="4 4" />}
+                    {mode === "price" && changes.map((c) => (
+                      <ReferenceLine key={c.date} x={dayTime(c.date)} stroke="#d9a406" strokeDasharray="3 4" />
+                    ))}
+                    <Tooltip content={<Tip names={names} mode={mode} />} />
+                    {mode === "price" && !hidden.has("ours") && (
+                      <Line dataKey="ours" type="stepAfter" stroke={OURS} strokeWidth={3} isAnimationActive={false} dot={dots ? { r: 3, fill: OURS } : false} />
+                    )}
+                    {codes.filter((code) => !hidden.has(code)).map((code) => (
+                      <Line key={code} dataKey={code} stroke={colorOf(code)} strokeWidth={2} isAnimationActive={false}
+                        dot={dots ? { r: 2.5, fill: colorOf(code) } : false} />
+                    ))}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
+            <div className="mh-legendpills" role="group" aria-label="Show lines">
+              {mode === "price" && (
+                <button type="button" className={`mh-lpill${hidden.has("ours") ? "" : " is-on"}`} style={{ "--mh-color": OURS }} aria-pressed={!hidden.has("ours")} onClick={() => toggle("ours")}>
+                  <Dot color={OURS} /> Our site
+                </button>
+              )}
+              {codes.map((code) => (
+                <button key={code} type="button" className={`mh-lpill${hidden.has(code) ? "" : " is-on"}`} style={{ "--mh-color": colorOf(code) }} aria-pressed={!hidden.has(code)} onClick={() => toggle(code)}>
+                  <Dot code={code} /> {names[code]}
+                </button>
+              ))}
+              {mode === "price" && changes.length > 0 && <span className="mh-muted mh-legend-note"><span className="mh-dash" /> Our price change</span>}
+            </div>
+
+            <Segmented ariaLabel="Table view" options={TABS} value={tab} onChange={setTab} />
+            {tab === "today" ? (
+              <DataTable ariaLabel="Current prices" columns={todayColumns} rows={todayRows} getRowKey={(r) => r.code} />
+            ) : (
+              <DataTable ariaLabel="Prices day by day" columns={dayColumns} rows={dayRows} getRowKey={(r) => r.date} emptyLabel="No price checks in this range." />
+            )}
+            <p className="mh-note">“Lowest” is the lowest price in the selected range. Gaps compare each marketplace's listed price with our website price that day.</p>
+          </>
+        )}
       </div>
-      {ready && (
-        <>
-          <DataTable columns={columns} rows={currentRows} getRowKey={(r) => r.code} ariaLabel="Current prices" />
-          <div className="dz-pf" style={{ justifyContent: "flex-start" }}>
-            <span>Listed price is solid; best price after offers is dashed. Hatched areas are out of stock. A break in a line means no reading that day. Products are matched by name, size, pack and brand.</span>
-          </div>
-        </>
-      )}
     </Panel>
   );
 }
