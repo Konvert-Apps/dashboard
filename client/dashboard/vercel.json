@@ -12,6 +12,7 @@
       "destination": "/api/proxy?path=$1"
     },
     { "source": "/overall-snapshot", "destination": "/" },
+    { "source": "/brand-snapshot", "destination": "/" },
     { "source": "/dashboard", "destination": "/" },
     { "source": "/session-analytics", "destination": "/" },
     { "source": "/funnels", "destination": "/" },
