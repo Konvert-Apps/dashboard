@@ -128,8 +128,11 @@ function buildService(deps) {
   }
 
   // Idempotent: READY returns as is, a live lease returns GENERATING, FAILED / expired are retaken.
-  async function generate({ brandId, snapshotType = "initial", onboardingJobId, periodDays }) {
-    const brandKey = String(brandId || "").trim().toUpperCase();
+  // `brandKey` is the dashboard routing key (the tenant's brand_id string, i.e. the upper-cased
+  // brand name) — NOT the numeric onboarding id. It must match what GET /brand-snapshot reads
+  // from the session, or the stored snapshot would never be found.
+  async function generate({ brandKey: rawBrandKey, snapshotType = "initial", onboardingJobId, periodDays }) {
+    const brandKey = String(rawBrandKey || "").trim().toUpperCase();
     const config = getConfig();
     const days = Number(periodDays) > 0 ? Number(periodDays) : config.periodDays;
     const log = { brand: brandKey, onboarding_job_id: onboardingJobId };

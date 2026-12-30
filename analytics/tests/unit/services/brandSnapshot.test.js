@@ -142,7 +142,7 @@ describe("period and calculations", () => {
 describe("generate", () => {
   it("produces a READY snapshot with every section and revenue share against total revenue", async () => {
     const { service, repository } = makeService();
-    const out = await service.generate({ brandId: "bbb", onboardingJobId: "j1" });
+    const out = await service.generate({ brandKey: "bbb", onboardingJobId: "j1" });
     expect(out.status).toBe("READY");
     const payload = repository.data.get(out.snapshot_id);
     expect(payload.products[0].revenue_share).toBeCloseTo(10000 / 50000);
@@ -156,9 +156,9 @@ describe("generate", () => {
 
   it("is idempotent: a READY snapshot is returned without regenerating", async () => {
     const { service, queries } = makeService();
-    await service.generate({ brandId: "BBB", onboardingJobId: "j1" });
+    await service.generate({ brandKey: "BBB", onboardingJobId: "j1" });
     const calls = queries.queryProductRevenue.mock.calls.length;
-    const again = await service.generate({ brandId: "BBB", onboardingJobId: "j1" });
+    const again = await service.generate({ brandKey: "BBB", onboardingJobId: "j1" });
     expect(again.status).toBe("READY");
     expect(queries.queryProductRevenue.mock.calls.length).toBe(calls);
   });
@@ -170,7 +170,7 @@ describe("generate", () => {
     const doc = [...repository.docs.values()][0];
     doc.status = "GENERATING";
     doc.lease = new Date("2026-12-29T10:10:00Z");
-    expect((await service.generate({ brandId: "BBB", onboardingJobId: "j1" })).status).toBe("GENERATING");
+    expect((await service.generate({ brandKey: "BBB", onboardingJobId: "j1" })).status).toBe("GENERATING");
   });
 
   it("takes over a GENERATING snapshot whose lease expired", async () => {
@@ -180,7 +180,7 @@ describe("generate", () => {
     const doc = [...repository.docs.values()][0];
     doc.status = "GENERATING";
     doc.lease = new Date("2026-12-29T09:00:00Z");
-    expect((await service.generate({ brandId: "BBB", onboardingJobId: "j1" })).status).toBe("READY");
+    expect((await service.generate({ brandKey: "BBB", onboardingJobId: "j1" })).status).toBe("READY");
   });
 
   it("marks FAILED (never stuck) when a section throws, and a retry can succeed", async () => {
@@ -189,9 +189,9 @@ describe("generate", () => {
     const { service } = makeService({ repository, queries });
     // second call falls through to the default fake once the rejection is used up
     queries.queryProductRevenue.mockResolvedValue([]);
-    await expect(service.generate({ brandId: "BBB", onboardingJobId: "j1" })).rejects.toThrow("db down");
+    await expect(service.generate({ brandKey: "BBB", onboardingJobId: "j1" })).rejects.toThrow("db down");
     expect([...repository.docs.values()][0].status).toBe("FAILED");
-    expect((await service.generate({ brandId: "BBB", onboardingJobId: "j1" })).status).toBe("READY");
+    expect((await service.generate({ brandKey: "BBB", onboardingJobId: "j1" })).status).toBe("READY");
   });
 
   it("stays READY with a null store score when PSI mostly fails", async () => {
@@ -205,7 +205,7 @@ describe("generate", () => {
         ),
       },
     });
-    const out = await service.generate({ brandId: "BBB", onboardingJobId: "j1" });
+    const out = await service.generate({ brandKey: "BBB", onboardingJobId: "j1" });
     expect(out.status).toBe("READY");
     const sp = repository.data.get(out.snapshot_id).store_performance;
     expect(sp.score).toBeNull();
@@ -215,7 +215,7 @@ describe("generate", () => {
   it("prefers today's pages for PSI when they exist", async () => {
     const queryTopPages = jest.fn(async (c, s, e) => [{ path: s === e ? "/today" : "/period", sessions: 5, orders: 0, revenue: 0, conversion_rate: 0 }]);
     const { service, repository } = makeService({ queries: { queryTopPages } });
-    const out = await service.generate({ brandId: "BBB", onboardingJobId: "j1" });
+    const out = await service.generate({ brandKey: "BBB", onboardingJobId: "j1" });
     const sp = repository.data.get(out.snapshot_id).store_performance;
     expect(sp.source).toBe("today");
     expect(sp.pages[0].url).toBe("https://demo.myshopify.com/today");
@@ -223,7 +223,7 @@ describe("generate", () => {
 
   it("throws a retryable error when the tenant route is unavailable", async () => {
     const { service } = makeService({ resolveRoute: async () => ({ error: "routing_unavailable" }) });
-    await expect(service.generate({ brandId: "BBB", onboardingJobId: "j1" })).rejects.toMatchObject({ code: "route_unavailable" });
+    await expect(service.generate({ brandKey: "BBB", onboardingJobId: "j1" })).rejects.toMatchObject({ code: "route_unavailable" });
   });
 });
 
@@ -262,7 +262,7 @@ describe("getForBrand", () => {
 
   it("returns everything in one response when READY", async () => {
     const { service } = makeService();
-    await service.generate({ brandId: "BBB", onboardingJobId: "j1" });
+    await service.generate({ brandKey: "BBB", onboardingJobId: "j1" });
     const out = await service.getForBrand("BBB");
     expect(out.body).toEqual(
       expect.objectContaining({ status: "READY", kpis: expect.any(Object), funnel: expect.any(Object), utm: expect.any(Object), products: expect.any(Array), pages: expect.any(Array), store_performance: expect.any(Object) }),
