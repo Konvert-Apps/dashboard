@@ -10,6 +10,7 @@ import { NAV_GROUPS, filterNavGroups, getPageTitle } from "./navigation.js";
 const BASELINE = [
   { group: "overview", title: "Overview", items: [
     ["overall-snapshot", "Overall Snapshot", "LayoutGrid"],
+    ["brand-snapshot", "Brand Snapshot", "Camera"],
     ["dashboard", "Dashboard", "LayoutGrid"],
   ] },
   { group: "funnels", title: "Funnels", items: [
@@ -77,9 +78,9 @@ const FIXTURES = {
   author: null,
   dashboardOnly: ["dashboard"],
   changelogOnly: ["shopify-changelog"],
-  partialViewer: ["overall-snapshot", "dashboard", "daily-funnel", "bundles", "ads"],
+  partialViewer: ["overall-snapshot", "brand-snapshot", "dashboard", "daily-funnel", "bundles", "ads"],
   withAdminGroupItems: ["dashboard", "session-analytics", "health-monitor"],
-  everythingNonAuthorCanSee: ["overall-snapshot", "dashboard", "session-analytics", "daily-funnel", "intent-funnel", "requests", "bundles", "inventory", "web-vitals", "pnl", "ads", "health-monitor", "weekly-reports", "ndd-sla", "settings"],
+  everythingNonAuthorCanSee: ["overall-snapshot", "brand-snapshot", "dashboard", "session-analytics", "daily-funnel", "intent-funnel", "requests", "bundles", "inventory", "web-vitals", "pnl", "ads", "health-monitor", "weekly-reports", "ndd-sla", "settings"],
   settingsOnly: ["settings"],
   unknownIdsIgnored: ["dashboard", "not-a-tab"],
   empty: [],

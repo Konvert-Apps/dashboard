@@ -24,6 +24,7 @@ const { buildNotificationsRouter } = require("./modules/notifications");
 const { buildDashboardRouter } = require("./modules/dashboard");
 const { buildSessionAnalyticsRouter } = require("./routes/sessionAnalytics.routes");
 const { buildWebVitalsRouter } = require("./routes/webVitals.routes");
+const { buildBrandSnapshotRouter } = require("./modules/brand-snapshot");
 const { buildPnlRouter } = require("./routes/pnl.routes");
 const { buildAdsRouter } = require("./routes/ads.routes");
 const { buildMarketplaceRouter } = require("./modules/marketplace");
@@ -102,6 +103,8 @@ app.use("/", uploadsRouter);
 app.use("/", apiKeysRouter);
 app.use("/shopify", shopifyRouter);
 app.use("/notifications", notificationsRouter);
+// GET /brand-snapshot (gateway) and POST /internal/brand-snapshot/generate (deployment-service key).
+app.use("/", buildBrandSnapshotRouter());
 app.use(sentryErrorMiddleware);
 // eslint-disable-next-line no-unused-vars
 app.use((err, _req, res, _next) => {
@@ -119,6 +122,8 @@ async function init() {
     require("./shared/db/models/TotalConfig.mongo"),
     require("./shared/db/models/AdsAlertRule.mongo").AdsAlertRule,
     require("./shared/db/models/AdsAlertEvent.mongo").AdsAlertEvent,
+    require("./shared/db/models/BrandSnapshot.mongo").BrandSnapshot,
+    require("./shared/db/models/BrandSnapshot.mongo").BrandSnapshotData,
   ]) {
     try {
       await model.syncIndexes();

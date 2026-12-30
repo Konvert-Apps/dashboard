@@ -57,10 +57,12 @@ import {
   Truck,
   Tags,
   MapPin,
+  Camera,
 } from "lucide-react";
 
 const MOBILE_NAV_ITEMS = [
   { id: "overall-snapshot", label: "Overall Snapshot", icon: LayoutGrid },
+  { id: "brand-snapshot", label: "Brand Snapshot", icon: Camera },
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   { id: "session-analytics", label: "Dashboard Sessions", icon: Activity },
   { id: "product-conversion", label: "Product Funnel", icon: Filter },
@@ -89,6 +91,7 @@ const MOBILE_NAV_ITEMS = [
 
 const TAB_ROUTE_MAP = {
   "overall-snapshot": "/overall-snapshot",
+  "brand-snapshot": "/brand-snapshot",
   dashboard: "/dashboard",
   "session-analytics": "/session-analytics",
   "product-conversion": "/funnels",
@@ -212,6 +215,7 @@ import ProductConversionRouteContainer from "./routes/ProductConversionRouteCont
 import SessionAnalyticsRouteContainer from "./routes/SessionAnalyticsRouteContainer.jsx";
 import HealthMonitorRouteContainer from "./routes/HealthMonitorRouteContainer.jsx";
 import WebVitalsRouteContainer from "./routes/WebVitalsRouteContainer.jsx";
+import BrandSnapshotRouteContainer from "./routes/BrandSnapshotRouteContainer.jsx";
 import PnlRouteContainer from "./routes/PnlRouteContainer.jsx";
 import AdsRouteContainer from "./routes/AdsRouteContainer.jsx";
 import WeeklyReportsRouteContainer from "./routes/WeeklyReportsRouteContainer.jsx";
@@ -729,6 +733,8 @@ export default function App() {
     if (isAuthor) return null;
     const tabs = [];
     if (canAccessOverallSnapshotPanel) tabs.push("overall-snapshot");
+    // Brand Snapshot shares the Overall Snapshot permission (overall_snapshot).
+    if (canAccessOverallSnapshotPanel) tabs.push("brand-snapshot");
     if (canAccessDashboard) tabs.push("dashboard");
     if (canAccessSessionAnalyticsPanel) tabs.push("session-analytics");
     if (canAccessDailyFunnelPanel) tabs.push("daily-funnel");
@@ -793,6 +799,16 @@ export default function App() {
       return;
     }
     if (authorTab === "inventory" && !canAccessInventoryPanel) {
+      navigate(
+        {
+          pathname: TAB_ROUTE_MAP[defaultLandingTab],
+          search: sanitizedSearch,
+        },
+        { replace: true },
+      );
+      return;
+    }
+    if (authorTab === "brand-snapshot" && !canAccessOverallSnapshotPanel) {
       navigate(
         {
           pathname: TAB_ROUTE_MAP[defaultLandingTab],
@@ -1465,6 +1481,7 @@ export default function App() {
     // the fetch entirely on brand-agnostic-UI tabs like Web Vitals/Health Monitor.
     if (
       authorTab === "web-vitals" ||
+      authorTab === "brand-snapshot" ||
       authorTab === "pnl" ||
       authorTab === "ads" ||
       authorTab === "health-monitor" ||
@@ -2078,6 +2095,7 @@ export default function App() {
     // fetch entirely on brand-agnostic-UI tabs like Web Vitals/Health Monitor.
     if (
       authorTab === "web-vitals" ||
+      authorTab === "brand-snapshot" ||
       authorTab === "pnl" ||
       authorTab === "ads" ||
       authorTab === "health-monitor" ||
@@ -2444,6 +2462,10 @@ export default function App() {
             productTableStart={productTableStart}
             productTableEnd={productTableEnd}
           />
+        );
+      case "brand-snapshot":
+        return (
+          <BrandSnapshotRouteContainer hasBrand={hasBrand} activeBrandKey={activeBrandKey} />
         );
       case "web-vitals":
         return (

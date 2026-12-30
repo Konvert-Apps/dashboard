@@ -11,6 +11,7 @@ export const NAV_GROUPS = [
     label: "Overview",
     items: [
       { id: "overall-snapshot", label: "Overall Snapshot", icon: "LayoutGrid" },
+      { id: "brand-snapshot", label: "Brand Snapshot", icon: "Camera" },
       { id: "dashboard", label: "Dashboard", icon: "LayoutGrid" },
     ],
   },
