@@ -161,7 +161,9 @@ function buildService(deps) {
     const started = Date.now();
     logger.info("[brand-snapshot] generating", { ...log, snapshot_id: String(id), attempt: claimed.attempt });
     try {
-      const conn = getConnection(route);
+      // getTenantConnection() returns a wrapper; the object with .query() is its .sequelize
+      // (that is what the other controllers hand to the metrics service).
+      const conn = getConnection(route).sequelize;
       const period = computePeriod(now(), route.timezone, days);
       const range = { start: period.period_start, end: period.period_end };
 

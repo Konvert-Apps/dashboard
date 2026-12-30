@@ -59,6 +59,9 @@ function makeFakeRepo() {
   };
 }
 
+const SEQUELIZE = { query: jest.fn() };
+const TENANT = { key: "BBB", dbName: "bbb", sequelize: SEQUELIZE, models: {} };
+
 function makeService(overrides = {}) {
   const repository = overrides.repository || makeFakeRepo();
   const queries = {
@@ -85,7 +88,8 @@ function makeService(overrides = {}) {
     psi,
     metricsService: overrides.metricsService || { getSnapshot: jest.fn(async () => TOTALS) },
     resolveRoute: overrides.resolveRoute || (async () => ({ timezone: "Asia/Kolkata", shopName: "demo" })),
-    getConnection: () => ({}),
+    // Same shape as shared/db/tenantConnection.getTenantConnection(): the query handle is `.sequelize`.
+    getConnection: () => TENANT,
     storeBaseUrl: () => "https://demo.myshopify.com",
     now: () => new Date("2026-12-29T10:00:00Z"),
   });
@@ -152,6 +156,17 @@ describe("generate", () => {
     const meta = repository.complete.mock.calls[0][2];
     expect(meta.period_end).toBe("2026-12-28");
     expect(meta.period_start).toBe("2026-11-29");
+  });
+
+  it("hands the tenant's .sequelize query handle (not the wrapper) to queries and the metrics service", async () => {
+    const metricsService = { getSnapshot: jest.fn(async () => TOTALS) };
+    const { service, queries } = makeService({ metricsService });
+    await service.generate({ brandKey: "BBB", onboardingJobId: "j1" });
+    expect(metricsService.getSnapshot.mock.calls[0][0].conn).toBe(SEQUELIZE);
+    for (const fn of [queries.queryUtmBySource, queries.queryProductRevenue, queries.queryTopPages, queries.queryDataCutoffs]) {
+      expect(fn.mock.calls[0][0]).toBe(SEQUELIZE);
+      expect(typeof fn.mock.calls[0][0].query).toBe("function");
+    }
   });
 
   it("is idempotent: a READY snapshot is returned without regenerating", async () => {
