@@ -142,4 +142,4 @@ async function resolveTenantRoute(brandKey) {
 
 logger.info(`[tenantRouterClient] mode=${LOCAL_MODE ? "LOCAL (env)" : "REMOTE (tenant-router)"}`);
 
-module.exports = { resolveTenantRoute };
+module.exports = { resolveTenantRoute, decryptPassword };

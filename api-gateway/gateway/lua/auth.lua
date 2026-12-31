@@ -69,6 +69,12 @@ local function validate_speed_key_for_top_pdps()
 end
 
 function _M.authenticate()
+    -- Public, read-only: latest price of a product (GET /analytics/shopify/price-change?product_id=&shop_name=).
+    -- Deliberately open; the POST on the same path is still pipeline-key protected below.
+    if ngx.req.get_method() == "GET" and (ngx.var.uri or ""):find("^/analytics/shopify/price%-change/?$") then
+        return
+    end
+
     if validate_speed_key_for_top_pdps() then
         return
     end

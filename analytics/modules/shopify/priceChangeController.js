@@ -2,7 +2,7 @@ const { timingSafeEqual } = require("node:crypto");
 const axios = require("axios");
 const { LRUCache } = require("lru-cache");
 const logger = require("../../shared/utils/logger");
-const { resolveTenantRoute } = require("../../shared/db/tenantRouterClient");
+const { resolveTenantRoute, decryptPassword } = require("../../shared/db/tenantRouterClient");
 const { getTenantConnection } = require("../../shared/db/tenantConnection");
 
 // Receives the Shopify Flow call that fires when a product's price changes and stores one row per change in the
@@ -92,18 +92,11 @@ function readBody(body) {
   };
 }
 
-function createPriceChangeController({
-  env = process.env,
-  http = axios,
-  resolveRoute = resolveTenantRoute,
-  connect = getTenantConnection,
-  now = () => new Date(),
-} = {}) {
+// shop -> brand through the tenant-router, cached for a few minutes.
+function createShopBrandResolver({ env = process.env, http = axios } = {}) {
   const brandByShop = new LRUCache({ max: 200, ttl: 300_000 });
-  const preparedBrands = new Set();
 
-  // The shop to look up: the myshopify name when we have it, else the store URL.
-  async function brandForShop(shop) {
+  return async function brandForShop(shop) {
     const cached = brandByShop.get(shop);
     if (cached) return cached;
     const base = (env.TENANT_ROUTER_URL || "http://tenant-router:3004").replace(/\/+$/, "");
@@ -115,8 +108,9 @@ function createPriceChangeController({
       });
       const brand = typeof res.data?.brand_id === "string" ? res.data.brand_id.trim().toUpperCase() : "";
       if (!brand) throw new RequestError(503, "brand lookup unavailable");
-      brandByShop.set(shop, brand);
-      return brand;
+      const found = { brand, write: res.data?.write || null };
+      brandByShop.set(shop, found);
+      return found;
     } catch (err) {
       if (err instanceof RequestError) throw err;
       const status = err?.response?.status;
@@ -125,7 +119,18 @@ function createPriceChangeController({
       logger.error("[priceChange] brand lookup failed", { status, error: err?.message });
       throw new RequestError(503, "brand lookup unavailable");
     }
-  }
+  };
+}
+
+function createPriceChangeController({
+  env = process.env,
+  http = axios,
+  decrypt = decryptPassword,
+  connect = getTenantConnection,
+  now = () => new Date(),
+} = {}) {
+  const brandForShop = createShopBrandResolver({ env, http });
+  const preparedBrands = new Set();
 
   return async function handlePriceChange(req, res) {
     // The key comes first: nothing else about the request is read or logged until it is valid.
@@ -134,17 +139,25 @@ function createPriceChangeController({
     }
     try {
       const change = readBody(req.body);
-      const brand = await brandForShop(change.shopName || change.shopUrl);
+      const { brand, write } = await brandForShop(change.shopName || change.shopUrl);
 
-      const route = await resolveRoute(brand);
-      if (!route || route.error) {
-        if (route?.error === "not_found") throw new RequestError(404, "unknown shop");
-        throw new RequestError(503, "tenant routing unavailable");
+      // Writes go to the pipeline connection: the route used for dashboard reads is a read replica.
+      const password = write ? decrypt(write.password) : "";
+      if (!write || !write.host || !write.user || !write.database || !password) {
+        logger.error("[priceChange] no write connection for brand", { brand });
+        throw new RequestError(503, "write connection unavailable");
       }
-      const conn = connect(route);
+      const conn = connect({
+        brandId: brand,
+        host: write.host,
+        port: Number(write.port || 3306),
+        user: write.user,
+        password,
+        dbName: write.database,
+      });
       const query = (sql, replacements) => conn.sequelize.query(sql, replacements ? { replacements } : {});
 
-      const brandKey = `${route.host}|${route.dbName}`;
+      const brandKey = `${write.host}|${write.database}`;
       if (!preparedBrands.has(brandKey)) {
         await query(CREATE_TABLE_SQL);
         preparedBrands.add(brandKey);
@@ -180,4 +193,74 @@ function createPriceChangeController({
   };
 }
 
-module.exports = { createPriceChangeController, hasValidPipelineKey, parseId, readBody, CREATE_TABLE_SQL };
+const isMissingTable = (err) => {
+  const e = (err && (err.original || err.parent)) || err || {};
+  return e.code === "ER_NO_SUCH_TABLE" || e.errno === 1146;
+};
+
+// GET /shopify/price-change?product_id=...&shop_name=...  -- open, read-only (no authentication, by design).
+// Returns the product name and, per variant, the latest current and previous price recorded for it.
+function createPriceChangeReader({
+  env = process.env,
+  http = axios,
+  resolveRoute = resolveTenantRoute,
+  connect = getTenantConnection,
+} = {}) {
+  const brandForShop = createShopBrandResolver({ env, http });
+
+  return async function handlePriceLookup(req, res) {
+    try {
+      const productId = parseId(req.query?.product_id);
+      const shop = clean(typeof req.query?.shop_name === "string" ? req.query.shop_name : "", 255);
+      if (!productId) throw new RequestError(400, "invalid product_id");
+      if (!shop) throw new RequestError(400, "shop_name is required");
+
+      const { brand } = await brandForShop(shop);
+      const route = await resolveRoute(brand);
+      if (!route || route.error) {
+        if (route?.error === "not_found") throw new RequestError(404, "unknown shop");
+        throw new RequestError(503, "tenant routing unavailable");
+      }
+      const conn = connect(route);
+
+      let rows;
+      try {
+        // The newest change of every variant of the product.
+        rows = await conn.sequelize.query(
+          `SELECT c.variant_id, c.variant_name, c.product_name, c.previous_price, c.current_price, c.received_at
+             FROM ${TABLE} c
+             JOIN (SELECT variant_id, MAX(id) AS id FROM ${TABLE} WHERE product_id = ? GROUP BY variant_id) latest
+               ON latest.id = c.id
+            ORDER BY c.variant_id`,
+          { replacements: [productId] },
+        );
+      } catch (err) {
+        if (isMissingTable(err)) rows = []; // no change has been recorded for this brand yet
+        else throw err;
+      }
+      if (!Array.isArray(rows) || rows.length === 0) throw new RequestError(404, "no price recorded for this product");
+
+      const money = (value) => (value === null || value === undefined ? null : Number(value));
+      const newest = rows.reduce((a, b) => (String(b.received_at) > String(a.received_at) ? b : a));
+      return res.status(200).json({
+        product_id: productId,
+        product_name: newest.product_name,
+        variants: rows.map((row) => ({
+          variant_id: String(row.variant_id),
+          variant_name: row.variant_name,
+          current_price: money(row.current_price),
+          previous_price: money(row.previous_price),
+          updated_at: `${String(row.received_at).replace(" ", "T")}Z`,
+        })),
+      });
+    } catch (err) {
+      if (err instanceof RequestError) return res.status(err.status).json({ error: err.error });
+      logger.error("[priceChange] lookup failed", { error: err?.message });
+      return res.status(503).json({ error: "could not read price" });
+    }
+  };
+}
+
+module.exports = {
+  createPriceChangeController, createPriceChangeReader, hasValidPipelineKey, parseId, readBody, CREATE_TABLE_SQL,
+};

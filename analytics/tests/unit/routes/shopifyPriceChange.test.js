@@ -1,6 +1,6 @@
 const express = require("express");
 const request = require("supertest");
-const { createPriceChangeController, parseId } = require("../../../modules/shopify/priceChangeController");
+const { createPriceChangeController, createPriceChangeReader, parseId } = require("../../../modules/shopify/priceChangeController");
 
 const KEY = "pipeline-secret";
 const body = {
@@ -14,7 +14,7 @@ const body = {
   current_price: "449.00",
 };
 
-function fixture({ lookup = { data: { brand_id: "bbb" } }, existing = [] } = {}) {
+function fixture({ lookup = { data: { brand_id: "bbb", write: { host: "writer", port: 3306, user: "pipe", password: "enc", database: "BBB" } } }, existing = [] } = {}) {
   const calls = [];
   const query = jest.fn(async (sql, options) => {
     calls.push({ sql, replacements: options?.replacements });
@@ -23,16 +23,16 @@ function fixture({ lookup = { data: { brand_id: "bbb" } }, existing = [] } = {})
     return [];
   });
   const http = { post: jest.fn(async () => { if (lookup instanceof Error) throw lookup; return lookup; }) };
-  const resolveRoute = jest.fn(async () => ({ host: "db", dbName: "BBB" }));
+  const decrypt = jest.fn((value) => `plain-${value}`);
   const connect = jest.fn(() => ({ sequelize: { query } }));
   const handler = createPriceChangeController({
     env: { X_PIPELINE_KEY: KEY, TENANT_ROUTER_URL: "http://router" },
-    http, resolveRoute, connect, now: () => new Date("2026-12-30T10:00:00Z"),
+    http, decrypt, connect, now: () => new Date("2026-12-30T10:00:00Z"),
   });
   const app = express();
   app.use(express.json());
   app.post("/price-change", handler);
-  return { app, calls, http, resolveRoute, connect };
+  return { app, calls, http, decrypt, connect };
 }
 
 describe("POST /price-change", () => {
@@ -59,7 +59,7 @@ describe("POST /price-change", () => {
     const f = fixture();
     const res = await request(f.app).post("/price-change").set("x-pipeline-key", KEY).send(body).expect(201);
     expect(res.body).toEqual({ success: true, id: 7 });
-    expect(f.resolveRoute).toHaveBeenCalledWith("BBB");
+    expect(f.connect).toHaveBeenCalledWith({ brandId: "BBB", host: "writer", port: 3306, user: "pipe", password: "plain-enc", dbName: "BBB" });
     expect(f.calls[0].sql).toContain("CREATE TABLE IF NOT EXISTS shopify_price_changes");
     const insert = f.calls.find((c) => c.sql.includes("INSERT INTO"));
     expect(insert.replacements).toEqual([
@@ -85,6 +85,48 @@ describe("POST /price-change", () => {
     await request(fixture({ lookup: fail(404) }).app).post("/price-change").set("x-pipeline-key", KEY).send(body).expect(404);
     await request(fixture({ lookup: fail(409) }).app).post("/price-change").set("x-pipeline-key", KEY).send(body).expect(409);
     await request(fixture({ lookup: fail(500) }).app).post("/price-change").set("x-pipeline-key", KEY).send(body).expect(503);
+  });
+});
+
+describe("GET /price-change", () => {
+  function reader(rows, { lookup = { data: { brand_id: "bbb" } } } = {}) {
+    const query = jest.fn(async () => rows);
+    const http = { post: jest.fn(async () => { if (lookup instanceof Error) throw lookup; return lookup; }) };
+    const handler = createPriceChangeReader({
+      env: { X_PIPELINE_KEY: KEY, TENANT_ROUTER_URL: "http://router" }, http,
+      resolveRoute: async () => ({ host: "db", dbName: "BBB" }),
+      connect: () => ({ sequelize: { query } }),
+    });
+    const app = express();
+    app.get("/price-change", handler);
+    return { app, query };
+  }
+
+  it("needs no key and returns the latest prices per variant", async () => {
+    const f = reader([
+      { variant_id: "222", variant_name: "100ml", product_name: "Face Wash", previous_price: "499.00", current_price: "449.00", received_at: "2026-12-30 10:00:00" },
+      { variant_id: "223", variant_name: "200ml", product_name: "Face Wash", previous_price: null, current_price: "799.00", received_at: "2026-12-29 09:00:00" },
+    ]);
+    const res = await request(f.app).get("/price-change").query({ product_id: "111", shop_name: "demo-store" }).expect(200);
+    expect(f.query.mock.calls[0][1].replacements).toEqual(["111"]);
+    expect(res.body).toEqual({
+      product_id: "111",
+      product_name: "Face Wash",
+      variants: [
+        { variant_id: "222", variant_name: "100ml", current_price: 449, previous_price: 499, updated_at: "2026-12-30T10:00:00Z" },
+        { variant_id: "223", variant_name: "200ml", current_price: 799, previous_price: null, updated_at: "2026-12-29T09:00:00Z" },
+      ],
+    });
+  });
+
+  it("validates the parameters and reports unknown products and shops", async () => {
+    const f = reader([]);
+    await request(f.app).get("/price-change").query({ shop_name: "demo-store" }).expect(400);
+    await request(f.app).get("/price-change").query({ product_id: "x", shop_name: "demo-store" }).expect(400);
+    await request(f.app).get("/price-change").query({ product_id: "111" }).expect(400);
+    await request(f.app).get("/price-change").query({ product_id: "111", shop_name: "demo-store" }).expect(404);
+    const missing = Object.assign(new Error("x"), { response: { status: 404 } });
+    await request(reader([], { lookup: missing }).app).get("/price-change").query({ product_id: "111", shop_name: "nope" }).expect(404);
   });
 });
 

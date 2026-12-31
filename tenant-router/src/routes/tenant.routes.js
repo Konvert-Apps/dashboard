@@ -124,7 +124,7 @@ const handleResolveByShop = async (req, res) => {
       is_active: true,
     })
       .collation({ locale: "en", strength: 2 })
-      .select("brand_id")
+      .select("brand_id db_host port db_user db_password db_database")
       .limit(2)
       .maxTimeMS(1500)
       .lean();
@@ -139,7 +139,15 @@ const handleResolveByShop = async (req, res) => {
     if (tenants.length === 0) return res.status(404).json({ error: "shop_not_found" });
     if (tenants.length > 1) return res.status(409).json({ error: "shop_maps_to_multiple_brands" });
 
-    return res.status(200).json({ brand_id: tenants[0].brand_id });
+    // The pipeline connection (the one the data pipelines write with), for callers that must write into the brand's
+    // database. /tenant/resolve gives the read-replica route, which is read-only. The password stays encrypted
+    // (same iv:ciphertext format as /tenant/resolve).
+    const c = credentials[0];
+    const write =
+      c.db_host && c.db_user && c.db_password && c.db_database
+        ? { host: c.db_host, port: c.port || 3306, user: c.db_user, password: c.db_password, database: c.db_database }
+        : null;
+    return res.status(200).json({ brand_id: tenants[0].brand_id, write });
   } catch (err) {
     console.error("[Routes] resolve-by-shop failed:", err.name);
     return res.status(503).json({ error: "lookup_unavailable" });
