@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Autocomplete, TextField } from "@mui/material";
+import { Autocomplete, FormControl, MenuItem, Select, TextField } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { DataTable, Panel, Segmented } from "../../../components/datum/index.js";
 import { getMarketplaceProduct } from "../../../lib/api.js";
@@ -65,7 +65,9 @@ function Stat({ label, value, hint }) {
 // Price history of the selected product: our price against each marketplace, plus today's table and a day-by-day table.
 export default function ProductHistory({ brandKey, variantId, row, options, onSelect, marketplace, pincode }) {
   const [preset, setPreset] = useState("3M");
-  const [mode, setMode] = useState("price");
+  const [modeChoice, setMode] = useState("price");
+  // "all" follows the page's marketplace pills; "ours" is the brand website (Shopify price) on its own.
+  const [source, setSource] = useState("all");
   const [tab, setTab] = useState("today");
   const [hidden, setHidden] = useState(() => new Set());
   const params = useMemo(() => rangeParams(preset, null), [preset]);
@@ -73,7 +75,13 @@ export default function ProductHistory({ brandKey, variantId, row, options, onSe
 
   const listed = data?.marketplaces || [];
   const names = Object.fromEntries(listed.map((m) => [m.code, m.name]));
-  const codes = marketplace === "all" ? listed.map((m) => m.code) : listed.filter((m) => m.code === marketplace).map((m) => m.code);
+  // A source the opened product is not listed on falls back to "all".
+  const activeSource = source === "all" || source === "ours" || listed.some((m) => m.code === source) ? source : "all";
+  const oursOnly = activeSource === "ours";
+  // A gap needs a marketplace to compare with, so the brand website alone is always shown as a price.
+  const mode = oursOnly ? "price" : modeChoice;
+  const pageCodes = marketplace === "all" ? listed.map((m) => m.code) : listed.filter((m) => m.code === marketplace).map((m) => m.code);
+  const codes = oursOnly ? [] : activeSource === "all" ? pageCodes : [activeSource];
   const series = useMemo(() => data?.series || [], [data]);
   const ready = data && data.available !== false;
   const rows = useMemo(() => historyRows(series, codes, mode), [series, codes.join("|"), mode]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,7 +147,24 @@ export default function ProductHistory({ brandKey, variantId, row, options, onSe
             sx={{ width: 260, maxWidth: "100%", "& .MuiInputBase-root": { fontSize: "0.8125rem" } }}
             renderInput={(inputParams) => <TextField {...inputParams} inputProps={{ ...inputParams.inputProps, "aria-label": "Product" }} />}
           />
-          <Segmented ariaLabel="Show price or gap" options={MODES} value={mode} onChange={setMode} />
+          <FormControl size="small" sx={{ minWidth: 180 }}>
+            <Select
+              value={activeSource}
+              onChange={(event) => setSource(event.target.value)}
+              inputProps={{ "aria-label": "Price source" }}
+              sx={{ fontSize: "0.8125rem", height: 32 }}
+            >
+              <MenuItem value="all" sx={{ fontSize: "0.8125rem" }}>All marketplaces</MenuItem>
+              {listed.map((m) => <MenuItem key={m.code} value={m.code} sx={{ fontSize: "0.8125rem" }}>{m.name}</MenuItem>)}
+              <MenuItem value="ours" sx={{ fontSize: "0.8125rem" }}>Brand website (Shopify)</MenuItem>
+            </Select>
+          </FormControl>
+          <Segmented
+            ariaLabel="Show price or gap"
+            options={oursOnly ? MODES.filter((m) => m.value === "price") : MODES}
+            value={mode}
+            onChange={setMode}
+          />
           <Segmented ariaLabel="History range" options={PRESETS} value={preset} onChange={setPreset} />
         </div>
 
@@ -153,11 +178,15 @@ export default function ProductHistory({ brandKey, variantId, row, options, onSe
               <Stat label="Our highest" value={money(ours?.highest)} hint={ours ? shortDay(ours.highestDay) : DASH} />
               <Stat label="Our average" value={money(ours?.average)} hint={SPAN[preset]} />
               <Stat label="Our lowest" value={money(ours?.lowest)} hint={ours ? `since ${shortDay(ours.lowestDay)}` : DASH} />
-              <Stat
-                label="Cheapest now"
-                value={cheapest ? money(cheapest.price) : DASH}
-                hint={cheapest ? `${names[cheapest.code]}${cheapest.gap?.pct != null && cheapest.gap.pct < -1 ? `, ${Math.abs(Math.round(cheapest.gap.pct))}% below us` : ", not below us"}` : "No prices yet"}
-              />
+              {oursOnly ? (
+                <Stat label="Price now" value={money(data.ourPrice)} hint="Shopify, live" />
+              ) : (
+                <Stat
+                  label="Cheapest now"
+                  value={cheapest ? money(cheapest.price) : DASH}
+                  hint={cheapest ? `${names[cheapest.code]}${cheapest.gap?.pct != null && cheapest.gap.pct < -1 ? `, ${Math.abs(Math.round(cheapest.gap.pct))}% below us` : ", not below us"}` : "No prices yet"}
+                />
+              )}
             </div>
 
             {changes.length > 0 && (
