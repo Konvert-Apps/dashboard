@@ -24,11 +24,56 @@ const CREATE_TABLE_SQL = `
     variant_name VARCHAR(255) NULL,
     previous_price DECIMAL(14,2) NULL,
     current_price DECIMAL(14,2) NOT NULL,
+    lwp_30d DECIMAL(14,2) NULL,
     received_at DATETIME NOT NULL,
     PRIMARY KEY (id),
     KEY idx_variant_received (variant_id, received_at),
     KEY idx_product_received (product_id, received_at)
   )`;
+
+// Tables created before lwp_30d existed.
+const ADD_LWP_COLUMN_SQL = `ALTER TABLE ${TABLE} ADD COLUMN lwp_30d DECIMAL(14,2) NULL AFTER current_price`;
+const LWP_WINDOW_DAYS = 30;
+
+const dbTime = (date) => date.toISOString().slice(0, 19).replace("T", " ");
+const num = (value) => (value === null || value === undefined ? null : Number(value));
+
+// Lowest price the variant held in the 30 days up to `asOf`. Pure: the caller supplies the recorded facts.
+//   incoming    the new current price (POST) or null (read)
+//   windowMin   lowest current_price among rows received inside the window
+//   atStart     current_price of the latest row received before the window (the price in effect when it opened)
+//   earliest    { previous_price, received_at } of the variant's first-ever row (null if it has none)
+//   windowStart "YYYY-MM-DD HH:MM:SS" start of the window
+// The first row's previous price counts only when that row is inside the window: that price was held right up to it.
+function lwp30d({ incoming = null, windowMin = null, atStart = null, earliest = null, windowStart }) {
+  const candidates = [incoming, windowMin, atStart];
+  if (earliest && String(earliest.received_at) >= windowStart) candidates.push(earliest.previous_price);
+  const prices = candidates.map(num).filter((value) => value !== null && Number.isFinite(value));
+  return prices.length ? Math.min(...prices) : null;
+}
+
+async function loadLwpFacts(query, variantId, windowStart) {
+  const [inWindow, before, first] = await Promise.all([
+    query(`SELECT MIN(current_price) AS low FROM ${TABLE} WHERE variant_id = ? AND received_at >= ?`, [variantId, windowStart]),
+    query(
+      `SELECT current_price FROM ${TABLE} WHERE variant_id = ? AND received_at < ?
+        ORDER BY received_at DESC, id DESC LIMIT 1`,
+      [variantId, windowStart],
+    ),
+    query(
+      `SELECT previous_price, received_at FROM ${TABLE} WHERE variant_id = ? ORDER BY received_at ASC, id ASC LIMIT 1`,
+      [variantId],
+    ),
+  ]);
+  return {
+    windowMin: inWindow?.[0]?.low ?? null,
+    atStart: before?.[0]?.current_price ?? null,
+    earliest: first?.[0] || null,
+    windowStart,
+  };
+}
+
+const windowStartFor = (asOf) => dbTime(new Date(asOf.getTime() - LWP_WINDOW_DAYS * 86400000));
 
 class RequestError extends Error {
   constructor(status, error) {
@@ -160,10 +205,17 @@ function createPriceChangeController({
       const brandKey = `${write.host}|${write.database}`;
       if (!preparedBrands.has(brandKey)) {
         await query(CREATE_TABLE_SQL);
+        const column = await query(
+          `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'lwp_30d'`,
+          [TABLE],
+        );
+        if (!Number(column?.[0]?.n)) await query(ADD_LWP_COLUMN_SQL);
         preparedBrands.add(brandKey);
       }
 
-      const received = now().toISOString().slice(0, 19).replace("T", " ");
+      const asOf = now();
+      const received = dbTime(asOf);
       // A Flow retry resends the same change: the same variant and prices within a minute is stored once.
       const repeat = await query(
         `SELECT id FROM ${TABLE}
@@ -176,12 +228,22 @@ function createPriceChangeController({
         return res.status(200).json({ success: true, duplicate: true });
       }
 
+      // Lowest price in the last 30 days, counting this change. A variant with no rows yet takes its first
+      // previous price from this request.
+      const facts = await loadLwpFacts(query, change.variantId, windowStartFor(asOf));
+      const lwp = lwp30d({
+        incoming: change.currentPrice,
+        ...facts,
+        earliest: facts.earliest || { previous_price: change.previousPrice, received_at: received },
+      });
+
       const result = await query(
         `INSERT INTO ${TABLE}
-           (shop_name, shop_url, product_id, variant_id, product_name, variant_name, previous_price, current_price, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (shop_name, shop_url, product_id, variant_id, product_name, variant_name, previous_price, current_price,
+            lwp_30d, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [change.shopName, change.shopUrl, change.productId, change.variantId, change.productName, change.variantName,
-          change.previousPrice, change.currentPrice, received],
+          change.previousPrice, change.currentPrice, lwp, received],
       );
       logger.info("[priceChange] stored", { brand, productId: change.productId, variantId: change.variantId });
       return res.status(201).json({ success: true, id: result?.insertId ?? null });
@@ -205,6 +267,7 @@ function createPriceChangeReader({
   http = axios,
   resolveRoute = resolveTenantRoute,
   connect = getTenantConnection,
+  lwpOnly = false, // true: only the 30-day lowest price per variant (GET /shopify/price-change/lwp)
 } = {}) {
   const brandForShop = createShopBrandResolver({ env, http });
 
@@ -240,19 +303,24 @@ function createPriceChangeReader({
       }
       if (!Array.isArray(rows) || rows.length === 0) throw new RequestError(404, "no price recorded for this product");
 
-      const money = (value) => (value === null || value === undefined ? null : Number(value));
+      const money = num;
       const newest = rows.reduce((a, b) => (String(b.received_at) > String(a.received_at) ? b : a));
-      return res.status(200).json({
-        product_id: productId,
-        product_name: newest.product_name,
-        variants: rows.map((row) => ({
+      // Recomputed now, so a low older than 30 days drops out even when no new change has arrived.
+      const windowStart = windowStartFor(new Date());
+      const readQuery = (sql, replacements) => conn.sequelize.query(sql, { replacements });
+      const variants = await Promise.all(rows.map(async (row) => {
+        const lwp = lwp30d(await loadLwpFacts(readQuery, row.variant_id, windowStart));
+        if (lwpOnly) return { variant_id: String(row.variant_id), variant_name: row.variant_name, lwp_30d: lwp };
+        return {
           variant_id: String(row.variant_id),
           variant_name: row.variant_name,
           current_price: money(row.current_price),
           previous_price: money(row.previous_price),
+          lwp_30d: lwp,
           updated_at: `${String(row.received_at).replace(" ", "T")}Z`,
-        })),
-      });
+        };
+      }));
+      return res.status(200).json({ product_id: productId, product_name: newest.product_name, variants });
     } catch (err) {
       if (err instanceof RequestError) return res.status(err.status).json({ error: err.error });
       logger.error("[priceChange] lookup failed", { error: err?.message });
@@ -262,5 +330,5 @@ function createPriceChangeReader({
 }
 
 module.exports = {
-  createPriceChangeController, createPriceChangeReader, hasValidPipelineKey, parseId, readBody, CREATE_TABLE_SQL,
+  createPriceChangeController, createPriceChangeReader, hasValidPipelineKey, parseId, readBody, CREATE_TABLE_SQL, lwp30d,
 };

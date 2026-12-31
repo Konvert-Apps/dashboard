@@ -1,6 +1,6 @@
 const express = require("express");
 const request = require("supertest");
-const { createPriceChangeController, createPriceChangeReader, parseId } = require("../../../modules/shopify/priceChangeController");
+const { createPriceChangeController, createPriceChangeReader, parseId, lwp30d } = require("../../../modules/shopify/priceChangeController");
 
 const KEY = "pipeline-secret";
 const body = {
@@ -63,8 +63,40 @@ describe("POST /price-change", () => {
     expect(f.calls[0].sql).toContain("CREATE TABLE IF NOT EXISTS shopify_price_changes");
     const insert = f.calls.find((c) => c.sql.includes("INSERT INTO"));
     expect(insert.replacements).toEqual([
-      "demo-store", "https://demo-store.myshopify.com", "111", "222", "Face Wash", "100ml", 499, 449, "2026-12-30 10:00:00",
+      "demo-store", "https://demo-store.myshopify.com", "111", "222", "Face Wash", "100ml", 499, 449, 449, "2026-12-30 10:00:00",
     ]);
+    // A table made before lwp_30d existed gets the column added.
+    expect(f.calls.some((c) => c.sql.includes("ADD COLUMN lwp_30d"))).toBe(true);
+  });
+
+  it("stores the lowest price of the last 30 days, not just the new price", async () => {
+    const facts = { low: "420.00", before: "450.00", first: { previous_price: "500.00", received_at: "2020-01-01 00:00:00" } };
+    const calls = [];
+    const query = jest.fn(async (sql, options) => {
+      calls.push({ sql, replacements: options?.replacements });
+      if (sql.includes("SELECT id")) return [];
+      if (sql.includes("MIN(current_price)")) return [{ low: facts.low }];
+      if (sql.includes("received_at <")) return [{ current_price: facts.before }];
+      if (sql.includes("ORDER BY received_at ASC")) return [facts.first];
+      if (sql.includes("COUNT(*)")) return [{ n: 1 }];
+      if (sql.includes("INSERT INTO")) return { insertId: 8 };
+      return [];
+    });
+    const handler = createPriceChangeController({
+      env: { X_PIPELINE_KEY: KEY, TENANT_ROUTER_URL: "http://router" },
+      http: { post: async () => ({ data: { brand_id: "bbb", write: { host: "w", user: "u", password: "p", database: "BBB" } } }) },
+      decrypt: (v) => v, connect: () => ({ sequelize: { query } }), now: () => new Date("2026-12-30T10:00:00Z"),
+    });
+    const app = express();
+    app.use(express.json());
+    app.post("/price-change", handler);
+    // price goes up 450 -> 520; the 420 inside the window is still the lowest
+    await request(app).post("/price-change").set("x-pipeline-key", KEY).send({ ...body, previous_price: "450", current_price: "520" }).expect(201);
+    const windowQuery = calls.find((c) => c.sql.includes("MIN(current_price)"));
+    expect(windowQuery.replacements).toEqual(["222", "2026-11-30 10:00:00"]);
+    const insert = calls.find((c) => c.sql.includes("INSERT INTO"));
+    expect(insert.replacements[8]).toBe(420);
+    expect(calls.some((c) => c.sql.includes("ADD COLUMN"))).toBe(false); // column already there
   });
 
   it("accepts a first price (no previous price)", async () => {
@@ -89,10 +121,18 @@ describe("POST /price-change", () => {
 });
 
 describe("GET /price-change", () => {
-  function reader(rows, { lookup = { data: { brand_id: "bbb" } } } = {}) {
-    const query = jest.fn(async () => rows);
+  function reader(rows, { lookup = { data: { brand_id: "bbb" } }, lwpOnly = false } = {}) {
+    // Facts for lwp_30d per variant: 222 has recorded nothing else, 223 held 700 when the window opened.
+    const query = jest.fn(async (sql, options) => {
+      const variant = options?.replacements?.[0];
+      if (sql.includes("MIN(current_price)")) return [{ low: variant === "222" ? "449.00" : "799.00" }];
+      if (sql.includes("received_at <")) return variant === "223" ? [{ current_price: "700.00" }] : [];
+      if (sql.includes("ORDER BY received_at ASC")) return [];
+      return rows;
+    });
     const http = { post: jest.fn(async () => { if (lookup instanceof Error) throw lookup; return lookup; }) };
     const handler = createPriceChangeReader({
+      lwpOnly,
       env: { X_PIPELINE_KEY: KEY, TENANT_ROUTER_URL: "http://router" }, http,
       resolveRoute: async () => ({ host: "db", dbName: "BBB" }),
       connect: () => ({ sequelize: { query } }),
@@ -113,9 +153,21 @@ describe("GET /price-change", () => {
       product_id: "111",
       product_name: "Face Wash",
       variants: [
-        { variant_id: "222", variant_name: "100ml", current_price: 449, previous_price: 499, updated_at: "2026-12-30T10:00:00Z" },
-        { variant_id: "223", variant_name: "200ml", current_price: 799, previous_price: null, updated_at: "2026-12-29T09:00:00Z" },
+        { variant_id: "222", variant_name: "100ml", current_price: 449, previous_price: 499, lwp_30d: 449, updated_at: "2026-12-30T10:00:00Z" },
+        { variant_id: "223", variant_name: "200ml", current_price: 799, previous_price: null, lwp_30d: 700, updated_at: "2026-12-29T09:00:00Z" },
       ],
+    });
+  });
+
+  it("the lwp endpoint returns only the 30-day lowest price per variant", async () => {
+    const f = reader([
+      { variant_id: "222", variant_name: "100ml", product_name: "Face Wash", previous_price: "499.00", current_price: "449.00", received_at: "2026-12-30 10:00:00" },
+    ], { lwpOnly: true });
+    const res = await request(f.app).get("/price-change").query({ product_id: "111", shop_name: "demo-store" }).expect(200);
+    expect(res.body).toEqual({
+      product_id: "111",
+      product_name: "Face Wash",
+      variants: [{ variant_id: "222", variant_name: "100ml", lwp_30d: 449 }],
     });
   });
 
@@ -127,6 +179,31 @@ describe("GET /price-change", () => {
     await request(f.app).get("/price-change").query({ product_id: "111", shop_name: "demo-store" }).expect(404);
     const missing = Object.assign(new Error("x"), { response: { status: 404 } });
     await request(reader([], { lookup: missing }).app).get("/price-change").query({ product_id: "111", shop_name: "nope" }).expect(404);
+  });
+});
+
+describe("lwp30d", () => {
+  const windowStart = "2026-12-01 00:00:00";
+  const inside = "2026-12-10 00:00:00";
+  const outside = "2026-10-01 00:00:00";
+
+  it("first ever change: the lower of the new price and the price it replaced", () => {
+    expect(lwp30d({ incoming: 449, earliest: { previous_price: "499.00", received_at: inside }, windowStart })).toBe(449);
+    expect(lwp30d({ incoming: 520, earliest: { previous_price: "450.00", received_at: inside }, windowStart })).toBe(450);
+  });
+
+  it("keeps the earlier low after a price increase", () => {
+    expect(lwp30d({ incoming: 520, windowMin: "450.00", earliest: { previous_price: "500", received_at: inside }, windowStart })).toBe(450);
+  });
+
+  it("ignores a low older than the window but counts the price in effect when it opened", () => {
+    // 400 was 40 days ago and was replaced by 450 before the window; 450 is what the window opens with.
+    expect(lwp30d({ incoming: 520, atStart: "450.00", earliest: { previous_price: "9999", received_at: outside }, windowStart })).toBe(450);
+  });
+
+  it("ignores a null previous price and handles no data", () => {
+    expect(lwp30d({ incoming: 300, earliest: { previous_price: null, received_at: inside }, windowStart })).toBe(300);
+    expect(lwp30d({ windowStart })).toBeNull();
   });
 });
 

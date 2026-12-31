@@ -17,6 +17,8 @@ function buildShopifyRouter(sequelize) {
   router.post('/price-change', createPriceChangeController());
   // Open on purpose (no authentication): the latest price of a product, by product_id and shop_name.
   router.get('/price-change', createPriceChangeReader());
+  // Same parameters, open as well: only the lowest price of the last 30 days per variant.
+  router.get('/price-change/lwp', createPriceChangeReader({ lwpOnly: true }));
 
   router.post('/upload-file', apiKeyAuth, async (req, res) => {
     const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

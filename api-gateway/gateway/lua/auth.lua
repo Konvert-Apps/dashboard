@@ -71,7 +71,10 @@ end
 function _M.authenticate()
     -- Public, read-only: latest price of a product (GET /analytics/shopify/price-change?product_id=&shop_name=).
     -- Deliberately open; the POST on the same path is still pipeline-key protected below.
-    if ngx.req.get_method() == "GET" and (ngx.var.uri or ""):find("^/analytics/shopify/price%-change/?$") then
+    if ngx.req.get_method() == "GET" and (
+        (ngx.var.uri or ""):find("^/analytics/shopify/price%-change/?$") or
+        (ngx.var.uri or ""):find("^/analytics/shopify/price%-change/lwp/?$")
+    ) then
         return
     end
 
