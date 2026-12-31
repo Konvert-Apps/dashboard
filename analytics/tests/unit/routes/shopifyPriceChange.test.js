@@ -112,6 +112,20 @@ describe("POST /price-change", () => {
     expect(f.calls.some((c) => c.sql.includes("INSERT INTO"))).toBe(false);
   });
 
+  it("looks the shop up by its myshopify domain when shop_name is a display name", async () => {
+    const f = fixture();
+    await request(f.app).post("/price-change").set("x-pipeline-key", KEY)
+      .send({ ...body, shop_name: "Demo Store India", shop_url: "demo-store.myshopify.com" }).expect(201);
+    expect(f.http.post.mock.calls[0][1]).toEqual({ shop: "demo-store.myshopify.com" });
+  });
+
+  it("falls back to shop_name when the domain is not known", async () => {
+    const f = fixture();
+    f.http.post.mockImplementationOnce(async () => { throw Object.assign(new Error("x"), { response: { status: 404 } }); });
+    await request(f.app).post("/price-change").set("x-pipeline-key", KEY).send(body).expect(201);
+    expect(f.http.post.mock.calls.map((c) => c[1].shop)).toEqual(["https://demo-store.myshopify.com", "demo-store"]);
+  });
+
   it("maps lookup failures to 404 / 409 / 503", async () => {
     const fail = (status) => Object.assign(new Error("x"), { response: { status } });
     await request(fixture({ lookup: fail(404) }).app).post("/price-change").set("x-pipeline-key", KEY).send(body).expect(404);

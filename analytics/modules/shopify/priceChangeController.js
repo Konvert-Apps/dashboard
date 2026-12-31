@@ -159,7 +159,8 @@ function createShopBrandResolver({ env = process.env, http = axios } = {}) {
     } catch (err) {
       if (err instanceof RequestError) throw err;
       const status = err?.response?.status;
-      if (status === 404) throw new RequestError(404, "unknown shop");
+      // 400: the tenant-router could not read it as a shop (e.g. a display name such as "Ajmal Perfumes India").
+      if (status === 404 || status === 400) throw new RequestError(404, "unknown shop");
       if (status === 409) throw new RequestError(409, "shop maps to more than one brand");
       logger.error("[priceChange] brand lookup failed", { status, error: err?.message });
       throw new RequestError(503, "brand lookup unavailable");
@@ -174,7 +175,22 @@ function createPriceChangeController({
   connect = getTenantConnection,
   now = () => new Date(),
 } = {}) {
-  const brandForShop = createShopBrandResolver({ env, http });
+  const lookup = createShopBrandResolver({ env, http });
+  // Flow sends shop_name as the store's display name ("Ajmal Perfumes India") and shop_url as the myshopify domain,
+  // so try the domain first and fall back to the name.
+  const brandForShop = async (...candidates) => {
+    const options = candidates.filter(Boolean);
+    let last = new RequestError(404, "unknown shop");
+    for (const shop of options) {
+      try {
+        return await lookup(shop);
+      } catch (err) {
+        if (!(err instanceof RequestError) || err.status !== 404) throw err;
+        last = err;
+      }
+    }
+    throw last;
+  };
   const preparedBrands = new Set();
 
   return async function handlePriceChange(req, res) {
@@ -184,7 +200,7 @@ function createPriceChangeController({
     }
     try {
       const change = readBody(req.body);
-      const { brand, write } = await brandForShop(change.shopName || change.shopUrl);
+      const { brand, write } = await brandForShop(change.shopUrl, change.shopName);
 
       // Writes go to the pipeline connection: the route used for dashboard reads is a read replica.
       const password = write ? decrypt(write.password) : "";
