@@ -62,6 +62,21 @@ function isEncryptedAppCredential(value) {
   }
 }
 
+// Encrypts a plain client_id / client_secret into the format isEncryptedAppCredential accepts (and the deployment
+// service reads): Base64(IV + AES-256-CBC ciphertext), key = SHA-256(PASSWORD_AES_KEY). Values already in that format
+// are returned untouched, so re-sending an existing value is harmless.
+function toEncryptedAppCredential(value) {
+  const plain = String(value);
+  if (isEncryptedAppCredential(plain)) return plain;
+  if (!process.env.PASSWORD_AES_KEY) {
+    throw new Error("PASSWORD_AES_KEY env var is required for credential encryption");
+  }
+  const key = crypto.createHash("sha256").update(process.env.PASSWORD_AES_KEY).digest();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv(ALGO, key, iv);
+  return Buffer.concat([iv, cipher.update(plain, "utf8"), cipher.final()]).toString("base64");
+}
+
 const pipelineCredsSchema = new mongoose.Schema(
   {
     brand_id: {
@@ -203,4 +218,7 @@ pipelineCredsSchema.pre("save", async function () {
 
 pipelineCredsSchema.statics.decrypt = decryptText;
 
-module.exports = mongoose.model("PipelineCreds", pipelineCredsSchema);
+const PipelineCreds = mongoose.model("PipelineCreds", pipelineCredsSchema);
+PipelineCreds.toEncryptedAppCredential = toEncryptedAppCredential;
+
+module.exports = PipelineCreds;

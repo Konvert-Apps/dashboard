@@ -89,8 +89,17 @@ const updatePipelineCredsById = async (id, data) => {
   const doc = await PipelineCreds.findById(id);
   if (!doc) return null;
 
+  // client_id / client_secret are stored encrypted, but the pre-save hook doesn't cover them (the model validates
+  // the stored format). Encrypt plain values here so an update can send them as-is.
+  const updates = { ...data };
+  for (const field of ["client_id", "client_secret"]) {
+    if (typeof updates[field] === "string" && updates[field]) {
+      updates[field] = PipelineCreds.toEncryptedAppCredential(updates[field]);
+    }
+  }
+
   // Apply updates
-  Object.assign(doc, data);
+  Object.assign(doc, updates);
   await doc.save();
   return doc.toObject();
 };

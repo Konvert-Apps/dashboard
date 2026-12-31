@@ -197,7 +197,11 @@ router.put("/credentials/:id", async (req, res) => {
       return res.status(409).json({ error: "duplicate_brand_id_or_database" });
     }
     if (err.name === "ValidationError") {
-      return res.status(400).json({ error: "invalid_pipeline_credentials" });
+      // Field names only; never echo the submitted values.
+      return res.status(400).json({
+        error: "invalid_pipeline_credentials",
+        invalid_fields: Object.keys(err.errors || {}),
+      });
     }
     console.error("[PipelineRoutes] Error updating pipeline creds:", err.name);
     return res.status(500).json({ error: "internal_error" });
