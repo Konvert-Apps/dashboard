@@ -97,6 +97,57 @@ const handleLogs = async (req, res) => {
 router.post("/onboard/logs", handleLogs);
 router.post("/tenant-onboard/logs", handleLogs); // User requested format
 
+// Maps a Shopify shop (name, "<shop>.myshopify.com" or URL) to the brand that owns it. Used by services that receive
+// Shopify callbacks, which identify the store but not the brand. Pipeline key required.
+const normalizeShop = (value) => {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const host = raw.replace(/^https?:\/\//, "").replace(/[/?#].*$/, "");
+  if (!host || !/^[a-z0-9][a-z0-9.-]*$/.test(host)) return null;
+  return host.includes(".") ? host : `${host}.myshopify.com`;
+};
+
+const handleResolveByShop = async (req, res) => {
+  const supplied = req.headers["x-pipeline-key"];
+  const expected = process.env.X_PIPELINE_KEY || process.env["X-PIPELINE-KEY"];
+  if (!supplied || !expected || supplied !== expected) {
+    return res.status(401).json({ error: "unauthorized_pipeline_key" });
+  }
+
+  const shop = normalizeShop(req.body?.shop);
+  if (!shop) return res.status(400).json({ error: "invalid_shop" });
+
+  try {
+    const PipelineCreds = require("../models/pipelineCreds.model");
+    const Tenant = require("../models/tenant.model");
+    const credentials = await PipelineCreds.find({
+      shop_name: { $in: [shop, shop.split(".")[0]] },
+      is_active: true,
+    })
+      .collation({ locale: "en", strength: 2 })
+      .select("brand_id")
+      .limit(2)
+      .maxTimeMS(1500)
+      .lean();
+    if (credentials.length === 0) return res.status(404).json({ error: "shop_not_found" });
+    if (credentials.length > 1) return res.status(409).json({ error: "shop_maps_to_multiple_brands" });
+
+    const tenants = await Tenant.find({ is_active: true, status: "active", brand_num: credentials[0].brand_id })
+      .select("brand_id")
+      .limit(2)
+      .maxTimeMS(1500)
+      .lean();
+    if (tenants.length === 0) return res.status(404).json({ error: "shop_not_found" });
+    if (tenants.length > 1) return res.status(409).json({ error: "shop_maps_to_multiple_brands" });
+
+    return res.status(200).json({ brand_id: tenants[0].brand_id });
+  } catch (err) {
+    console.error("[Routes] resolve-by-shop failed:", err.name);
+    return res.status(503).json({ error: "lookup_unavailable" });
+  }
+};
+
+router.post("/resolve-by-shop", handleResolveByShop);
+
 // GET all brands mapped by brand_num
 router.get("/brands", async (req, res) => {
 

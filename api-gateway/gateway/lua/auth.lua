@@ -119,6 +119,10 @@ function _M.authenticate()
                 uri == "/api/tenant/tenant-onboard/logs/"
             )
 
+        -- Shopify Flow price-change callback: authenticated by the pipeline key alone (checked again by analytics).
+        local is_price_change_endpoint =
+            method == "POST" and uri:find("^/analytics/shopify/price%-change/?$") ~= nil
+
         -- Allow bypass for pipeline-owned tenant routes + onboarding log ingestion endpoints.
         if uri:find("^/tenant/resolve") or 
            uri:find("^/tenant/pipeline/") or 
@@ -126,6 +130,7 @@ function _M.authenticate()
            uri:find("^/tenant/brands") or 
            uri:find("^/analytics/admin/api%-keys") or 
            uri:find("^/analytics/api%-keys") or
+           is_price_change_endpoint or
            is_onboard_logs_endpoint then
             ngx.req.set_header("x-user-id", "pipeline-service")
             ngx.req.set_header("x-role", "system")

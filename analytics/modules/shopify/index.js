@@ -4,6 +4,7 @@ const FormData = require('form-data');
 const { createApiKeyAuthMiddleware } = require('../../shared/middleware/apiKeyAuth');
 const logger = require('../../shared/utils/logger');
 const { createChangelogController } = require('./changelogController');
+const { createPriceChangeController } = require('./priceChangeController');
 const { requireChangelogPrincipal } = require('../../shared/middleware/identityEdge');
 
 function buildShopifyRouter(sequelize) {
@@ -11,6 +12,9 @@ function buildShopifyRouter(sequelize) {
   const apiKeyAuth = createApiKeyAuthMiddleware(sequelize, ['upload:files']);
 
   router.get('/changelog', requireChangelogPrincipal(), createChangelogController());
+
+  // Shopify Flow calls this when a product's price changes. Protected by x-pipeline-key only (checked in the handler).
+  router.post('/price-change', createPriceChangeController());
 
   router.post('/upload-file', apiKeyAuth, async (req, res) => {
     const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
